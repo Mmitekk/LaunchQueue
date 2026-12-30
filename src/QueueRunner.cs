@@ -47,7 +47,7 @@ public sealed class QueueRunner
                     var directory = string.IsNullOrWhiteSpace(item.WorkingDirectory)
                         ? Path.GetDirectoryName(path)! : Environment.ExpandEnvironmentVariables(item.WorkingDirectory);
                     if (!Directory.Exists(directory)) throw new DirectoryNotFoundException($"Рабочая папка не найдена: {directory}");
-                    var needsWindow = item.Monitor.Length > 0 || item.WindowMode != WindowMode.Normal || item.CloseWindowAfterLaunch;
+                    var needsWindow = item.Monitor.Length > 0 || item.WindowMode != WindowMode.Normal || item.CloseWindowAfterLaunch || item.ClickOkAfterLaunch;
                     var target = needsWindow ? ShellLinks.ResolveTarget(path) : "";
                     var before = needsWindow ? NativeWindows.VisibleWindows().Select(w => w.Handle).ToHashSet() : [];
                     report(new(index, "Запуск…", $"Запуск «{item.Name}»"));
@@ -68,7 +68,7 @@ public sealed class QueueRunner
                     {
                         report(new(index, "Ожидание окна", $"«{item.Name}» запущена; ищем окно до {profile.WindowWaitSeconds} с"));
                         var windowTask = WatchWindowAsync(item, index, pid, target, before, processOwners, profile.WindowWaitSeconds, watchCancellation.Token);
-                        if (item.CloseWindowAfterLaunch)
+                        if (item.CloseWindowAfterLaunch || item.ClickOkAfterLaunch)
                         {
                             warnings += await windowTask;
                             lastStart.Restart();
@@ -133,6 +133,30 @@ public sealed class QueueRunner
         return 0;
     }
 
+    private async Task<int> ClickOkInWindowAsync(QueueItem item, int index, NativeWindows.WindowInfo window, CancellationToken cancellation)
+    {
+        report(new(index, "Нажатие OK…", $"«{item.Name}»: ожидаем готовность окна и нажимаем OK"));
+        await Task.Delay(500, cancellation);
+        for (var attempt = 1; attempt <= 6; attempt++)
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (!NativeWindows.IsOpen(window))
+            {
+                report(new(index, "OK уже не требуется", $"«{item.Name}»: окно уже закрыто"));
+                return 0;
+            }
+            var (clicked, method) = await NativeWindows.ClickOkAsync(window, cancellation);
+            if (clicked)
+            {
+                report(new(index, "OK нажато", $"«{item.Name}»: нажата кнопка OK ({method})"));
+                return 0;
+            }
+            await Task.Delay(500, cancellation);
+        }
+        report(new(index, "OK не найдено", $"«{item.Name}»: кнопка OK не найдена в окне. Проверьте права администратора и тип окна.", Warning: true));
+        return 1;
+    }
+
     private async Task<int> WatchWindowAsync(QueueItem item, int index, uint? processId, string target,
         HashSet<nint> before, ConcurrentDictionary<uint, int> processOwners, int seconds, CancellationToken cancellation)
     {
@@ -142,16 +166,30 @@ public sealed class QueueRunner
             var timer = Stopwatch.StartNew();
             nint previous = 0;
             var stable = 0;
+            var launcherLogged = false;
             while (timer.Elapsed.TotalSeconds < seconds)
             {
                 cancellation.ThrowIfCancellationRequested();
                 NativeWindows.ExpandProcessFamily(family);
                 foreach (var pid in family) processOwners.TryAdd(pid, index);
                 // An earlier window search must not take a later step's instance of the same executable.
-                var windows = NativeWindows.VisibleWindows()
+                var allWindows = NativeWindows.VisibleWindows()
                     .Where(w => !processOwners.TryGetValue(w.ProcessId, out var owner) || owner <= index).ToList();
+                var windows = item.ClickOkAfterLaunch
+                    ? allWindows.Where(w =>
+                    {
+                        if (!NativeWindows.IsLauncherProgressWindow(w)) return true;
+                        if (!launcherLogged && (family.Contains(w.ProcessId) || NativeWindows.MatchesExecutable(w.ProcessId, target) || NativeWindows.MatchesDirectoryTree(w.ProcessId, target)))
+                        {
+                            launcherLogged = true;
+                            report(new(index, "Ожидание загрузки", $"«{item.Name}»: обнаружено окно Launcher, ждём завершения загрузки…"));
+                        }
+                        return false;
+                    }).ToList()
+                    : allWindows;
                 var match = windows.FirstOrDefault(w => !before.Contains(w.Handle) && family.Contains(w.ProcessId))
-                    ?? windows.FirstOrDefault(w => !before.Contains(w.Handle) && NativeWindows.MatchesExecutable(w.ProcessId, target));
+                    ?? windows.FirstOrDefault(w => !before.Contains(w.Handle) && NativeWindows.MatchesExecutable(w.ProcessId, target))
+                    ?? (item.ClickOkAfterLaunch ? windows.FirstOrDefault(w => !before.Contains(w.Handle) && NativeWindows.MatchesDirectoryTree(w.ProcessId, target)) : null);
                 // Single-instance applications may reuse an existing window instead of creating a new one.
                 if (match is null && timer.Elapsed.TotalSeconds >= 2)
                     match = windows.FirstOrDefault(w => NativeWindows.MatchesExecutable(w.ProcessId, target));
@@ -181,6 +219,8 @@ public sealed class QueueRunner
                             report(new(index, missing ? "Основной монитор" : "Готово", $"«{item.Name}»: {detail}", Warning: missing));
                             if (missing) warningCount++;
                         }
+                        if (item.ClickOkAfterLaunch)
+                            warningCount += await ClickOkInWindowAsync(item, index, match, cancellation);
                         if (item.CloseWindowAfterLaunch)
                             warningCount += await CloseWindowAsync(item, index, match, cancellation);
                         return warningCount;

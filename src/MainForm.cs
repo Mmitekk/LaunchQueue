@@ -205,7 +205,7 @@ internal sealed class MainForm : Form
         grid.GridColor = Theme.Border;
         grid.AccessibleName = "Очередь программ";
         grid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Enabled", HeaderText = "Вкл.", FillWeight = 5, MinimumWidth = 48 });
-        foreach (var column in new[] { ("Number", "№", 4f), ("Name", "Программа", 22f), ("Delay", "Интервал", 13f), ("Monitor", "Монитор", 24f), ("Mode", "Окно", 11f), ("Close", "Закрыть окно", 13f), ("Status", "Состояние", 17f) })
+        foreach (var column in new[] { ("Number", "№", 4f), ("Name", "Программа", 22f), ("Delay", "Интервал", 13f), ("Monitor", "Монитор", 24f), ("Mode", "Окно", 11f), ("Close", "После запуска", 15f), ("Status", "Состояние", 17f) })
             grid.Columns.Add(new DataGridViewTextBoxColumn { Name = column.Item1, HeaderText = column.Item2, FillWeight = column.Item3, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
         grid.CellDoubleClick += (_, e) => { if (e.RowIndex >= 0 && e.ColumnIndex > 0 && running is null) EditItem(); };
         grid.CurrentCellDirtyStateChanged += (_, _) => { if (grid.IsCurrentCellDirty) grid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
@@ -255,9 +255,16 @@ internal sealed class MainForm : Form
             var previous = profile.Items.Take(i).LastOrDefault(x => x.Enabled);
             if (item.Enabled && previous is { CloseWindowAfterLaunch: true })
                 interval = $"{item.DelaySeconds ?? profile.DefaultDelaySeconds:0.#} с + {previous.CloseDelaySeconds:0.#} с";
+            var afterLaunch = (item.ClickOkAfterLaunch, item.CloseWindowAfterLaunch) switch
+            {
+                (true, true) => $"OK, закрыть {item.CloseDelaySeconds:0.#} с",
+                (true, false) => "Нажать OK",
+                (false, true) => $"Через {item.CloseDelaySeconds:0.#} с",
+                _ => "Нет"
+            };
             var row = grid.Rows[grid.Rows.Add(item.Enabled, i + 1, item.Name, interval, MonitorChoice.LabelFor(item.Monitor),
                 item.WindowMode switch { WindowMode.Maximized => "Развернуть", WindowMode.Minimized => "Свернуть", _ => "Обычное" },
-                item.CloseWindowAfterLaunch ? $"Через {item.CloseDelaySeconds:0.#} с" : "Нет",
+                afterLaunch,
                 statuses.TryGetValue(i, out var s) ? s.Text : item.Enabled ? "Готово к запуску" : "Пропустить")];
             row.Cells[2].ToolTipText = item.FilePath + (item.Arguments.Length > 0 ? "\n" + item.Arguments : "");
             row.Cells["Delay"].ToolTipText = previous is { CloseWindowAfterLaunch: true }

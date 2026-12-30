@@ -69,7 +69,14 @@ internal static class NativeWindows
     private delegate bool EnumWindowsProc(nint window, nint parameter);
     [DllImport("user32.dll")] private static extern bool EnumWindows(EnumWindowsProc callback, nint parameter);
     [DllImport("user32.dll")] private static extern bool IsWindowVisible(nint window);
+    [DllImport("user32.dll")] private static extern bool IsWindowEnabled(nint window);
+    [DllImport("user32.dll")] private static extern bool EnumChildWindows(nint parent, EnumWindowsProc callback, nint parameter);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetWindowTextW(nint window, StringBuilder buffer, int maxCount);
+    [DllImport("user32.dll", CharSet = CharSet.Unicode)] private static extern int GetClassNameW(nint window, StringBuilder buffer, int maxCount);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool PostMessageW(nint window, uint message, nuint wParam, nint lParam);
+    [DllImport("user32.dll", SetLastError = true)] private static extern bool SetForegroundWindow(nint window);
+    [DllImport("user32.dll")] private static extern uint GetDpiForWindow(nint window);
+    [DllImport("oleacc.dll")] private static extern int AccessibleObjectFromWindow(nint hwnd, uint dwId, ref Guid riid, [MarshalAs(UnmanagedType.Interface)] out object? ppvObject);
     [DllImport("user32.dll")] private static extern bool IsIconic(nint window);
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
@@ -143,6 +150,164 @@ internal static class NativeWindows
         }
         catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException)
         { return false; }
+    }
+
+    public static bool MatchesDirectoryTree(uint pid, string targetPath)
+    {
+        if (string.IsNullOrWhiteSpace(targetPath)) return false;
+        var root = Path.GetDirectoryName(targetPath);
+        if (string.IsNullOrWhiteSpace(root)) return false;
+        var prefix = root.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        try
+        {
+            using var process = Process.GetProcessById((int)pid);
+            var exe = process.MainModule?.FileName;
+            return exe is not null && exe.StartsWith(prefix, StringComparison.OrdinalIgnoreCase);
+        }
+        catch (Exception ex) when (ex is System.ComponentModel.Win32Exception or InvalidOperationException or ArgumentException or NotSupportedException)
+        { return false; }
+    }
+
+    public static string GetWindowTitle(nint handle)
+    {
+        var sb = new StringBuilder(512);
+        return GetWindowTextW(handle, sb, sb.Capacity) > 0 ? sb.ToString() : "";
+    }
+
+    public static bool IsLauncherProgressWindow(WindowInfo window)
+    {
+        var title = GetWindowTitle(window.Handle).Trim();
+        if (title.Equals("Launcher", StringComparison.OrdinalIgnoreCase)) return true;
+        if (title.StartsWith("Launching", StringComparison.OrdinalIgnoreCase)) return true;
+        return false;
+    }
+
+    private static bool IsOkLabel(string? text)
+    {
+        if (string.IsNullOrWhiteSpace(text)) return false;
+        var normalized = text.Replace("&", "").Trim();
+        return normalized.Equals("OK", StringComparison.OrdinalIgnoreCase)
+            || normalized.Equals("ОК", StringComparison.OrdinalIgnoreCase);
+    }
+
+    public static async Task<(bool Clicked, string Method)> ClickOkAsync(WindowInfo window, CancellationToken cancellation)
+    {
+        if (!IsOpen(window)) return (false, "окно уже закрыто");
+
+        // 1. Standard Win32 / WinForms Button child window
+        nint win32Button = 0;
+        EnumChildWindows(window.Handle, (child, _) =>
+        {
+            if (!IsWindowVisible(child) || !IsWindowEnabled(child)) return true;
+            var cls = new StringBuilder(64);
+            GetClassNameW(child, cls, cls.Capacity);
+            if (!cls.ToString().Equals("Button", StringComparison.OrdinalIgnoreCase)) return true;
+            if (IsOkLabel(GetWindowTitle(child)))
+            {
+                win32Button = child;
+                return false;
+            }
+            return true;
+        }, 0);
+        if (win32Button != 0)
+        {
+            PostMessageW(win32Button, 0x00F5, 0, 0); // BM_CLICK
+            return (true, "Win32-кнопка OK");
+        }
+
+        // 2. Accessibility (MSAA / oleacc) — works for Qt5 (MonstroNexus / BAS) and many custom UI frameworks
+        if (TryClickOkViaMsaa(window.Handle))
+            return (true, "MSAA-кнопка OK");
+
+        // 3. Targeted fallback for MonstroNexus (Qt5) bottom-right OK button next to Cancel
+        var title = GetWindowTitle(window.Handle);
+        if (title.Contains("MonstroNexus", StringComparison.OrdinalIgnoreCase) && GetWindowRect(window.Handle, out var rect))
+        {
+            cancellation.ThrowIfCancellationRequested();
+            if (IsIconic(window.Handle))
+            {
+                ShowWindowAsync(window.Handle, 9);
+                await Task.Delay(200, cancellation);
+                GetWindowRect(window.Handle, out rect);
+            }
+            SetForegroundWindow(window.Handle);
+            await Task.Delay(120, cancellation);
+            var dpi = GetDpiForWindow(window.Handle);
+            var scale = dpi > 0 ? dpi / 96.0 : 1.0;
+            var width = rect.Right - rect.Left;
+            var height = rect.Bottom - rect.Top;
+            // OK button sits immediately to the left of Cancel in the bottom-right corner
+            var clientX = Math.Max(0, width - (int)Math.Round(122 * scale));
+            var clientY = Math.Max(0, height - (int)Math.Round(24 * scale));
+            nint lParam = (nint)((clientY << 16) | (clientX & 0xFFFF));
+            PostMessageW(window.Handle, 0x0200, 0, lParam); // WM_MOUSEMOVE
+            await Task.Delay(40, cancellation);
+            PostMessageW(window.Handle, 0x0201, 1, lParam); // WM_LBUTTONDOWN
+            await Task.Delay(60, cancellation);
+            PostMessageW(window.Handle, 0x0202, 0, lParam); // WM_LBUTTONUP
+            return (true, "клик по кнопке OK (MonstroNexus)");
+        }
+
+        return (false, "кнопка OK не найдена");
+    }
+
+    private static bool TryClickOkViaMsaa(nint hwnd)
+    {
+        try
+        {
+            var iidAccessible = new Guid("618736E0-3C3D-11CF-810C-00AA00389B71");
+            const uint OBJID_CLIENT = 0xFFFFFFFC;
+            var hr = AccessibleObjectFromWindow(hwnd, OBJID_CLIENT, ref iidAccessible, out var obj);
+            if (hr != 0 || obj is null) return false;
+            var visited = 0;
+            return FindAndInvokeOk(obj, 0, ref visited);
+        }
+        catch { return false; }
+    }
+
+    private static bool FindAndInvokeOk(object node, int depth, ref int visited)
+    {
+        const int ROLE_SYSTEM_PUSHBUTTON = 0x2B;
+        if (depth > 10 || ++visited > 600) return false;
+        try
+        {
+            dynamic acc = node;
+            int childCount = 0;
+            try { childCount = (int)acc.accChildCount; } catch { }
+            for (var i = 1; i <= childCount && visited <= 600; i++)
+            {
+                object? childObj = null;
+                try { childObj = acc.get_accChild(i); } catch { }
+                if (childObj is null)
+                {
+                    // Simple element represented by child index on parent
+                    string? name = null;
+                    int role = 0;
+                    try { name = (string?)acc.get_accName(i); } catch { }
+                    try { role = Convert.ToInt32(acc.get_accRole(i)); } catch { }
+                    if (role == ROLE_SYSTEM_PUSHBUTTON && IsOkLabel(name))
+                    {
+                        acc.accDoDefaultAction(i);
+                        return true;
+                    }
+                }
+                else
+                {
+                    string? name = null;
+                    int role = 0;
+                    try { name = (string?)((dynamic)childObj).get_accName(0); } catch { }
+                    try { role = Convert.ToInt32(((dynamic)childObj).get_accRole(0)); } catch { }
+                    if (role == ROLE_SYSTEM_PUSHBUTTON && IsOkLabel(name))
+                    {
+                        ((dynamic)childObj).accDoDefaultAction(0);
+                        return true;
+                    }
+                    if (FindAndInvokeOk(childObj, depth + 1, ref visited)) return true;
+                }
+            }
+        }
+        catch { }
+        return false;
     }
 
     public static bool IsOpen(WindowInfo window)

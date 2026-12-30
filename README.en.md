@@ -2,7 +2,7 @@
 
 [Русский](README.md) | **English**
 
-LaunchQueue is a Windows desktop app for starting programs in a defined order, placing their windows on selected monitors, and saving workflows as JSON profiles. Version 1.1.0 adds normal window closing after launch with a separate delay.
+LaunchQueue is a Windows desktop app for starting programs in a defined order, placing their windows on selected monitors, and saving workflows as JSON profiles. Version 1.2.0 adds an option to automatically click `OK` after launch (waiting past `Launcher` progress windows, including MonstroNexus).
 
 The application UI is currently **Russian only**. This English README does not imply an English interface.
 
@@ -127,7 +127,8 @@ The format remains **`Version: 1`**. Older profiles without the new fields load 
       "Monitor": "",
       "WindowMode": "Normal",
       "CloseWindowAfterLaunch": false,
-      "CloseDelaySeconds": 2
+      "CloseDelaySeconds": 2,
+      "ClickOkAfterLaunch": false
     }
   ]
 }
@@ -149,6 +150,7 @@ The format remains **`Version: 1`**. Older profiles without the new fields load 
 | `WindowMode` | `Normal` (default), `Maximized`, or `Minimized`. |
 | `CloseWindowAfterLaunch` | Whether to close the detected window; Boolean, default `false`. |
 | `CloseDelaySeconds` | Decimal 0–3600 s; default `2`. Validated even when window closing is disabled. |
+| `ClickOkAfterLaunch` | Automatically click the `OK` button after the main window appears (skipping `Launcher` / `Launching …` progress windows); Boolean, default `false`. Uses Win32, MSAA (Qt5), and a targeted MonstroNexus `OK` click fallback. |
 
 JSON decimals use a period. `FilePath` and `WorkingDirectory` expand variables such as `%APPDATA%`; relative paths are resolved against the JSON file's folder when loading. Saving after loading may turn them into absolute paths. In the item dialog, relative program paths use the LaunchQueue EXE folder, while relative working directories use the selected file's folder. Portable profiles do not make installed programs portable.
 

@@ -17,6 +17,7 @@ public sealed class QueueItem
     public WindowMode WindowMode { get; set; }
     public bool CloseWindowAfterLaunch { get; set; }
     public decimal CloseDelaySeconds { get; set; } = 2;
+    public bool ClickOkAfterLaunch { get; set; }
     public QueueItem Copy() => (QueueItem)MemberwiseClone();
 }
 
