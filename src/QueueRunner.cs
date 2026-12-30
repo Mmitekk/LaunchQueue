@@ -137,8 +137,9 @@ public sealed class QueueRunner
     private async Task<(bool Done, int Warnings)> ClickOkInWindowAsync(QueueItem item, int index, NativeWindows.WindowInfo window, CancellationToken cancellation)
     {
         var title = NativeWindows.GetWindowTitle(window.Handle);
+        var isMonstro = title.Contains("MonstroNexus", StringComparison.OrdinalIgnoreCase);
         report(new(index, "Нажатие OK…", $"«{item.Name}»: окно «{title}» — ожидаем готовность и нажимаем OK"));
-        await Task.Delay(500, cancellation);
+        await Task.Delay(isMonstro ? 1000 : 500, cancellation);
         for (var attempt = 1; attempt <= 6; attempt++)
         {
             cancellation.ThrowIfCancellationRequested();
@@ -151,22 +152,27 @@ public sealed class QueueRunner
             if (clicked)
             {
                 report(new(index, "OK нажато", $"«{item.Name}»: нажата кнопка OK ({method})"));
-                await ConfirmFollowUpOkDialogAsync(item, index, window, cancellation);
-                return (true, 0);
+                if (!isMonstro) return (true, 0);
+
+                // For MonstroNexus, verify the window reacted (closed or spawned FastExecuteScript confirm dialog).
+                var reacted = await WaitForMonstroReactionAsync(item, index, window, cancellation);
+                if (reacted || attempt >= 4) return (true, 0);
+                report(new(index, "Повтор OK…", $"«{item.Name}»: окно ещё открыто, повторяем нажатие OK (попытка {attempt + 1})"));
             }
-            await Task.Delay(500, cancellation);
+            await Task.Delay(600, cancellation);
         }
         report(new(index, "OK не найдено", $"«{item.Name}»: кнопка OK не найдена в окне «{title}». Проверьте права администратора и тип окна.", Warning: true));
         return (true, 1);
     }
 
-    private async Task ConfirmFollowUpOkDialogAsync(QueueItem item, int index, NativeWindows.WindowInfo mainWindow, CancellationToken cancellation)
+    private async Task<bool> WaitForMonstroReactionAsync(QueueItem item, int index, NativeWindows.WindowInfo mainWindow, CancellationToken cancellation)
     {
         var timer = Stopwatch.StartNew();
-        while (timer.Elapsed < TimeSpan.FromSeconds(2.5))
+        while (timer.Elapsed < TimeSpan.FromSeconds(2.0))
         {
             await Task.Delay(200, cancellation);
             cancellation.ThrowIfCancellationRequested();
+            if (!NativeWindows.IsOpen(mainWindow)) return true;
             var popup = NativeWindows.VisibleWindows(includeOwned: true)
                 .FirstOrDefault(w => w.ProcessId == mainWindow.ProcessId
                     && w.Handle != mainWindow.Handle
@@ -177,8 +183,9 @@ public sealed class QueueRunner
             var (clicked, method) = await NativeWindows.ClickOkAsync(popup, cancellation);
             if (clicked)
                 report(new(index, "OK подтверждено", $"«{item.Name}»: подтверждено дополнительное окно «{popupTitle}» ({method})"));
-            return;
+            return true;
         }
+        return false;
     }
 
     private async Task<int> WatchWindowAsync(QueueItem item, int index, uint? processId, string target,
