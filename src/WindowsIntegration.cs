@@ -81,6 +81,7 @@ internal static class NativeWindows
     [DllImport("user32.dll")] private static extern uint GetWindowThreadProcessId(nint window, out uint processId);
     [DllImport("user32.dll")] private static extern nint GetWindow(nint window, uint command);
     [DllImport("user32.dll")] private static extern bool GetWindowRect(nint window, out Rect rectangle);
+    [DllImport("user32.dll")] private static extern bool GetClientRect(nint window, out Rect rectangle);
     [DllImport("user32.dll", SetLastError = true)] private static extern bool SetWindowPos(nint window, nint after, int x, int y, int width, int height, uint flags);
     [DllImport("user32.dll")] private static extern bool ShowWindowAsync(nint window, int command);
     [DllImport("dwmapi.dll")] private static extern int DwmGetWindowAttribute(nint window, uint attribute, out int value, int size);
@@ -221,31 +222,31 @@ internal static class NativeWindows
 
         // 3. Targeted fallback for MonstroNexus (Qt5) bottom-right OK button next to Cancel
         var title = GetWindowTitle(window.Handle);
-        if (title.Contains("MonstroNexus", StringComparison.OrdinalIgnoreCase) && GetWindowRect(window.Handle, out var rect))
+        if (title.Contains("MonstroNexus", StringComparison.OrdinalIgnoreCase) && GetClientRect(window.Handle, out var clientRect))
         {
             cancellation.ThrowIfCancellationRequested();
             if (IsIconic(window.Handle))
             {
                 ShowWindowAsync(window.Handle, 9);
                 await Task.Delay(200, cancellation);
-                GetWindowRect(window.Handle, out rect);
+                GetClientRect(window.Handle, out clientRect);
             }
             SetForegroundWindow(window.Handle);
             await Task.Delay(120, cancellation);
             var dpi = GetDpiForWindow(window.Handle);
             var scale = dpi > 0 ? dpi / 96.0 : 1.0;
-            var width = rect.Right - rect.Left;
-            var height = rect.Bottom - rect.Top;
+            var width = clientRect.Right - clientRect.Left;
+            var height = clientRect.Bottom - clientRect.Top;
             // OK button sits immediately to the left of Cancel in the bottom-right corner
             var clientX = Math.Max(0, width - (int)Math.Round(122 * scale));
-            var clientY = Math.Max(0, height - (int)Math.Round(24 * scale));
+            var clientY = Math.Max(0, height - (int)Math.Round(22 * scale));
             nint lParam = (nint)((clientY << 16) | (clientX & 0xFFFF));
             PostMessageW(window.Handle, 0x0200, 0, lParam); // WM_MOUSEMOVE
             await Task.Delay(40, cancellation);
             PostMessageW(window.Handle, 0x0201, 1, lParam); // WM_LBUTTONDOWN
             await Task.Delay(60, cancellation);
             PostMessageW(window.Handle, 0x0202, 0, lParam); // WM_LBUTTONUP
-            return (true, "клик по кнопке OK (MonstroNexus)");
+            return (true, $"клик по кнопке OK (MonstroNexus, {clientX},{clientY})");
         }
 
         return (false, "кнопка OK не найдена");

@@ -133,28 +133,29 @@ public sealed class QueueRunner
         return 0;
     }
 
-    private async Task<int> ClickOkInWindowAsync(QueueItem item, int index, NativeWindows.WindowInfo window, CancellationToken cancellation)
+    private async Task<(bool Done, int Warnings)> ClickOkInWindowAsync(QueueItem item, int index, NativeWindows.WindowInfo window, CancellationToken cancellation)
     {
-        report(new(index, "Нажатие OK…", $"«{item.Name}»: ожидаем готовность окна и нажимаем OK"));
+        var title = NativeWindows.GetWindowTitle(window.Handle);
+        report(new(index, "Нажатие OK…", $"«{item.Name}»: окно «{title}» — ожидаем готовность и нажимаем OK"));
         await Task.Delay(500, cancellation);
         for (var attempt = 1; attempt <= 6; attempt++)
         {
             cancellation.ThrowIfCancellationRequested();
             if (!NativeWindows.IsOpen(window))
             {
-                report(new(index, "OK уже не требуется", $"«{item.Name}»: окно уже закрыто"));
-                return 0;
+                report(new(index, "Ожидание окна…", $"«{item.Name}»: промежуточное окно «{title}» закрылось, продолжаем поиск основного окна"));
+                return (false, 0);
             }
             var (clicked, method) = await NativeWindows.ClickOkAsync(window, cancellation);
             if (clicked)
             {
                 report(new(index, "OK нажато", $"«{item.Name}»: нажата кнопка OK ({method})"));
-                return 0;
+                return (true, 0);
             }
             await Task.Delay(500, cancellation);
         }
-        report(new(index, "OK не найдено", $"«{item.Name}»: кнопка OK не найдена в окне. Проверьте права администратора и тип окна.", Warning: true));
-        return 1;
+        report(new(index, "OK не найдено", $"«{item.Name}»: кнопка OK не найдена в окне «{title}». Проверьте права администратора и тип окна.", Warning: true));
+        return (true, 1);
     }
 
     private async Task<int> WatchWindowAsync(QueueItem item, int index, uint? processId, string target,
@@ -167,6 +168,9 @@ public sealed class QueueRunner
             nint previous = 0;
             var stable = 0;
             var launcherLogged = false;
+            var skippedHandles = new HashSet<nint>();
+            var isMonstro = target.Contains("MonstroNexus", StringComparison.OrdinalIgnoreCase)
+                || item.Name.Contains("Monstro", StringComparison.OrdinalIgnoreCase);
             while (timer.Elapsed.TotalSeconds < seconds)
             {
                 cancellation.ThrowIfCancellationRequested();
@@ -174,6 +178,7 @@ public sealed class QueueRunner
                 foreach (var pid in family) processOwners.TryAdd(pid, index);
                 // An earlier window search must not take a later step's instance of the same executable.
                 var allWindows = NativeWindows.VisibleWindows()
+                    .Where(w => !skippedHandles.Contains(w.Handle))
                     .Where(w => !processOwners.TryGetValue(w.ProcessId, out var owner) || owner <= index).ToList();
                 var windows = item.ClickOkAfterLaunch
                     ? allWindows.Where(w =>
@@ -187,6 +192,16 @@ public sealed class QueueRunner
                         return false;
                     }).ToList()
                     : allWindows;
+                if (item.ClickOkAfterLaunch && isMonstro)
+                {
+                    // Prefer the real MonstroNexus(x.y.z) settings window over any transient splash dialog
+                    var monstroMatch = windows.FirstOrDefault(w => !before.Contains(w.Handle)
+                        && NativeWindows.GetWindowTitle(w.Handle).Contains("MonstroNexus", StringComparison.OrdinalIgnoreCase));
+                    if (monstroMatch is not null)
+                        windows = [monstroMatch];
+                    else
+                        windows = windows.Where(w => !string.IsNullOrWhiteSpace(NativeWindows.GetWindowTitle(w.Handle))).ToList();
+                }
                 var match = windows.FirstOrDefault(w => !before.Contains(w.Handle) && family.Contains(w.ProcessId))
                     ?? windows.FirstOrDefault(w => !before.Contains(w.Handle) && NativeWindows.MatchesExecutable(w.ProcessId, target))
                     ?? (item.ClickOkAfterLaunch ? windows.FirstOrDefault(w => !before.Contains(w.Handle) && NativeWindows.MatchesDirectoryTree(w.ProcessId, target)) : null);
@@ -206,6 +221,7 @@ public sealed class QueueRunner
                         var moved = await NativeWindows.PlaceAsync(match.Handle, screen, item.WindowMode, cancellation);
                         var reused = before.Contains(match.Handle);
                         var warningCount = 0;
+                        var matchedTitle = NativeWindows.GetWindowTitle(match.Handle);
                         if (!moved)
                         {
                             report(new(index, "Окно не перенесено", $"«{item.Name}»: Windows не подтвердила перенос. Проверьте права администратора и полноэкранный режим.", Warning: true));
@@ -213,14 +229,24 @@ public sealed class QueueRunner
                         }
                         else
                         {
-                            var detail = screen is null ? "окно найдено" : $"окно на {MonitorChoice.LabelFor(screen.DeviceName)}";
+                            var detail = screen is null ? $"окно найдено («{matchedTitle}»)" : $"окно на {MonitorChoice.LabelFor(screen.DeviceName)}";
                             if (missing) detail += "; выбранный монитор отключён — использован основной";
                             if (reused) detail += "; использовано уже открытое окно";
                             report(new(index, missing ? "Основной монитор" : "Готово", $"«{item.Name}»: {detail}", Warning: missing));
                             if (missing) warningCount++;
                         }
                         if (item.ClickOkAfterLaunch)
-                            warningCount += await ClickOkInWindowAsync(item, index, match, cancellation);
+                        {
+                            var (okDone, okWarnings) = await ClickOkInWindowAsync(item, index, match, cancellation);
+                            warningCount += okWarnings;
+                            if (!okDone)
+                            {
+                                skippedHandles.Add(match.Handle);
+                                previous = 0;
+                                stable = 0;
+                                continue;
+                            }
+                        }
                         if (item.CloseWindowAfterLaunch)
                             warningCount += await CloseWindowAsync(item, index, match, cancellation);
                         return warningCount;
