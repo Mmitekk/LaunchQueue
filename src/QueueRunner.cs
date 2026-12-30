@@ -193,17 +193,17 @@ public sealed class QueueRunner
                         return false;
                     }).ToList()
                     : allWindows;
+                NativeWindows.WindowInfo? match = null;
                 if (item.ClickOkAfterLaunch && isMonstro)
                 {
-                    // Prefer the real MonstroNexus(x.y.z) settings window over any transient splash dialog
-                    var monstroMatch = windows.FirstOrDefault(w => !before.Contains(w.Handle)
+                    // Accept any new visible window titled MonstroNexus(...) directly —
+                    // BAS/Qt5 child processes may detach from the launcher tree or block MainModule reads.
+                    match = windows.FirstOrDefault(w => !before.Contains(w.Handle)
                         && NativeWindows.GetWindowTitle(w.Handle).Contains("MonstroNexus", StringComparison.OrdinalIgnoreCase));
-                    if (monstroMatch is not null)
-                        windows = [monstroMatch];
-                    else
+                    if (match is null)
                         windows = windows.Where(w => !string.IsNullOrWhiteSpace(NativeWindows.GetWindowTitle(w.Handle))).ToList();
                 }
-                var match = windows.FirstOrDefault(w => !before.Contains(w.Handle) && family.Contains(w.ProcessId))
+                match ??= windows.FirstOrDefault(w => !before.Contains(w.Handle) && family.Contains(w.ProcessId))
                     ?? windows.FirstOrDefault(w => !before.Contains(w.Handle) && NativeWindows.MatchesExecutable(w.ProcessId, target))
                     ?? (item.ClickOkAfterLaunch ? windows.FirstOrDefault(w => !before.Contains(w.Handle) && NativeWindows.MatchesDirectoryTree(w.ProcessId, target)) : null);
                 // Single-instance applications may reuse an existing window instead of creating a new one.
@@ -256,7 +256,18 @@ public sealed class QueueRunner
                 else { previous = 0; stable = 0; }
                 await Task.Delay(350, cancellation);
             }
-            report(new(index, "Окно не найдено", $"«{item.Name}» запущена, но подходящее окно не найдено за {seconds} с. Перенос и закрытие пропущены. Увеличьте ожидание; Store-приложения и посредники могут не поддерживаться.", Warning: true));
+            var extra = "";
+            if (item.ClickOkAfterLaunch)
+            {
+                var seen = NativeWindows.VisibleWindows(includeOwned: true)
+                    .Where(w => !before.Contains(w.Handle))
+                    .Select(w => $"«{NativeWindows.GetWindowTitle(w.Handle)}» (pid {w.ProcessId})")
+                    .Where(s => s != "«»")
+                    .Take(5)
+                    .ToList();
+                if (seen.Count > 0) extra = $" Новые окна: {string.Join(", ", seen)}.";
+            }
+            report(new(index, "Окно не найдено", $"«{item.Name}» запущена, но подходящее окно не найдено за {seconds} с.{extra} Перенос и закрытие пропущены. Увеличьте ожидание; Store-приложения и посредники могут не поддерживаться.", Warning: true));
             return 1;
         }
         catch (OperationCanceledException) { throw; }
