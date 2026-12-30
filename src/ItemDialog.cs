@@ -15,7 +15,7 @@ internal sealed class ItemDialog : Form
     private readonly NumericUpDown closeDelay = Theme.Number(2, 3600, 1);
     private readonly CheckBox clickOk = new() { Text = "Нажать кнопку OK в окне программы (ждёт Launcher, для MonstroNexus и др.)", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
     private readonly CheckBox terminate = new() { Text = "Выключить полностью через", AutoSize = true, Margin = new Padding(0, 7, 10, 0) };
-    private readonly NumericUpDown terminateDelay = Theme.Number(60, 86400, 0);
+    private readonly NumericUpDown terminateDelay = Theme.Number(60, 1440, 0);
     public QueueItem Item { get; private set; }
 
     public ItemDialog(QueueItem item, decimal defaultDelay, bool isNew)
@@ -71,10 +71,10 @@ internal sealed class ItemDialog : Form
         var terminateRow = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
         terminateRow.Controls.Add(terminate);
         terminateDelay.Minimum = 1;
-        terminateDelay.Width = 86;
-        terminateDelay.AccessibleName = "Время полного выключения программы в секундах";
+        terminateDelay.Width = 76;
+        terminateDelay.AccessibleName = "Время полного выключения программы в минутах";
         terminateRow.Controls.Add(terminateDelay);
-        terminateRow.Controls.Add(Theme.Label("с после запуска (даже из трея)", true));
+        terminateRow.Controls.Add(Theme.Label("мин (даже из трея)", true));
         AddRow(layout, "Автовыключение", terminateRow, 10);
         layout.Controls.Add(enabled, 1, 11);
         var note = new Label
@@ -115,7 +115,7 @@ internal sealed class ItemDialog : Form
         closeWindow.CheckedChanged += (_, _) => closeDelay.Enabled = closeWindow.Checked;
         clickOk.Checked = item.ClickOkAfterLaunch;
         terminate.Checked = item.TerminateAfterLaunch;
-        terminateDelay.Value = Math.Clamp(item.TerminateDelaySeconds, 1, 86400);
+        terminateDelay.Value = Math.Clamp(Math.Round(item.TerminateDelaySeconds / 60m), 1, 1440);
         terminateDelay.Enabled = terminate.Checked;
         terminate.CheckedChanged += (_, _) => terminateDelay.Enabled = terminate.Checked;
         path.Leave += (_, _) => SuggestName();
@@ -167,7 +167,7 @@ internal sealed class ItemDialog : Form
                 CloseDelaySeconds = closeDelay.Value,
                 ClickOkAfterLaunch = clickOk.Checked,
                 TerminateAfterLaunch = terminate.Checked,
-                TerminateDelaySeconds = terminateDelay.Value
+                TerminateDelaySeconds = terminateDelay.Value * 60m
             };
             DialogResult = DialogResult.OK;
             Close();

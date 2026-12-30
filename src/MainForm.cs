@@ -591,7 +591,11 @@ internal sealed class MainForm : Form
             var parts = new List<string>();
             if (item.ClickOkAfterLaunch) parts.Add("OK");
             if (item.CloseWindowAfterLaunch) parts.Add($"окно {item.CloseDelaySeconds:0.#} с");
-            if (item.TerminateAfterLaunch) parts.Add($"выкл. {item.TerminateDelaySeconds:0} с");
+            if (item.TerminateAfterLaunch)
+            {
+                var mins = Math.Max(1, Math.Round(item.TerminateDelaySeconds / 60m));
+                parts.Add($"выкл. {mins:0} мин");
+            }
             var afterLaunch = parts.Count > 0 ? string.Join(", ", parts) : "Нет";
             var row = grid.Rows[grid.Rows.Add(item.Enabled, i + 1, item.Name, interval, MonitorChoice.LabelFor(item.Monitor),
                 item.WindowMode switch { WindowMode.Maximized => "Развернуть", WindowMode.Minimized => "Свернуть", _ => "Обычное" },

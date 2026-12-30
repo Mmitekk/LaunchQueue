@@ -105,14 +105,22 @@ public sealed class QueueRunner
     private async Task<int> TerminateAfterDelayAsync(QueueItem item, int index, uint? processId, string target, CancellationToken cancellation)
     {
         var delay = TimeSpan.FromSeconds((double)item.TerminateDelaySeconds);
-        report(new(index, $"Выкл. через {item.TerminateDelaySeconds:0} с", $"«{item.Name}»: будет полностью выключена (включая трей) через {item.TerminateDelaySeconds:0} с"));
+        var initialLabel = delay.TotalSeconds >= 60 ? $"{Math.Ceiling(delay.TotalMinutes):0} мин" : $"{delay.TotalSeconds:0} с";
+        report(new(index, $"Выкл. через {initialLabel}", $"«{item.Name}»: будет полностью выключена (включая трей) через {initialLabel}"));
         var timer = Stopwatch.StartNew();
         while (timer.Elapsed < delay)
         {
             var remaining = delay - timer.Elapsed;
             if (remaining <= TimeSpan.Zero) break;
-            if (remaining.TotalSeconds <= 10 || (int)remaining.TotalSeconds % 10 == 0)
-                report(new(index, $"Выкл. через {Math.Ceiling(remaining.TotalSeconds):0} с", $"«{item.Name}»: до полного выключения {Math.Ceiling(remaining.TotalSeconds):0} с"));
+            if (remaining.TotalSeconds < 60)
+            {
+                if (remaining.TotalSeconds <= 10 || (int)remaining.TotalSeconds % 10 == 0)
+                    report(new(index, $"Выкл. через {Math.Ceiling(remaining.TotalSeconds):0} с", $"«{item.Name}»: до полного выключения {Math.Ceiling(remaining.TotalSeconds):0} с"));
+            }
+            else if ((int)remaining.TotalSeconds % 60 == 0)
+            {
+                report(new(index, $"Выкл. через {Math.Ceiling(remaining.TotalMinutes):0} мин", $"«{item.Name}»: до полного выключения {Math.Ceiling(remaining.TotalMinutes):0} мин"));
+            }
             await Task.Delay(remaining > TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : remaining, cancellation);
         }
         cancellation.ThrowIfCancellationRequested();
