@@ -222,9 +222,11 @@ internal static class NativeWindows
         if (TryClickOkViaMsaa(window.Handle))
             return (true, "MSAA-кнопка OK");
 
-        // 3. Targeted fallback for MonstroNexus (Qt5) bottom-right OK button next to Cancel
+        // 3. Targeted fallback for MonstroNexus / FastExecuteScript (Qt5) bottom-right OK button next to Cancel
         var title = GetWindowTitle(window.Handle);
-        if (title.Contains("MonstroNexus", StringComparison.OrdinalIgnoreCase) && GetClientRect(window.Handle, out var clientRect))
+        if ((title.Contains("MonstroNexus", StringComparison.OrdinalIgnoreCase)
+            || title.Contains("FastExecuteScript", StringComparison.OrdinalIgnoreCase))
+            && GetClientRect(window.Handle, out var clientRect))
         {
             cancellation.ThrowIfCancellationRequested();
             if (IsIconic(window.Handle))
@@ -240,15 +242,17 @@ internal static class NativeWindows
             var width = clientRect.Right - clientRect.Left;
             var height = clientRect.Bottom - clientRect.Top;
             // OK button sits immediately to the left of Cancel in the bottom-right corner
-            var clientX = Math.Max(0, width - (int)Math.Round(135 * scale));
-            var clientY = Math.Max(0, height - (int)Math.Round(24 * scale));
+            var offsetX = title.Contains("FastExecuteScript", StringComparison.OrdinalIgnoreCase) ? 136 : 135;
+            var offsetY = title.Contains("FastExecuteScript", StringComparison.OrdinalIgnoreCase) ? 28 : 24;
+            var clientX = Math.Max(0, width - (int)Math.Round(offsetX * scale));
+            var clientY = Math.Max(0, height - (int)Math.Round(offsetY * scale));
             nint lParam = (nint)((clientY << 16) | (clientX & 0xFFFF));
             PostMessageW(window.Handle, 0x0200, 0, lParam); // WM_MOUSEMOVE
             await Task.Delay(40, cancellation);
             PostMessageW(window.Handle, 0x0201, 1, lParam); // WM_LBUTTONDOWN
             await Task.Delay(60, cancellation);
             PostMessageW(window.Handle, 0x0202, 0, lParam); // WM_LBUTTONUP
-            return (true, $"клик по кнопке OK (MonstroNexus, {clientX},{clientY})");
+            return (true, $"клик по кнопке OK ({title}, {clientX},{clientY})");
         }
 
         return (false, "кнопка OK не найдена");

@@ -151,12 +151,34 @@ public sealed class QueueRunner
             if (clicked)
             {
                 report(new(index, "OK нажато", $"«{item.Name}»: нажата кнопка OK ({method})"));
+                await ConfirmFollowUpOkDialogAsync(item, index, window, cancellation);
                 return (true, 0);
             }
             await Task.Delay(500, cancellation);
         }
         report(new(index, "OK не найдено", $"«{item.Name}»: кнопка OK не найдена в окне «{title}». Проверьте права администратора и тип окна.", Warning: true));
         return (true, 1);
+    }
+
+    private async Task ConfirmFollowUpOkDialogAsync(QueueItem item, int index, NativeWindows.WindowInfo mainWindow, CancellationToken cancellation)
+    {
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < TimeSpan.FromSeconds(2.5))
+        {
+            await Task.Delay(200, cancellation);
+            cancellation.ThrowIfCancellationRequested();
+            var popup = NativeWindows.VisibleWindows(includeOwned: true)
+                .FirstOrDefault(w => w.ProcessId == mainWindow.ProcessId
+                    && w.Handle != mainWindow.Handle
+                    && !NativeWindows.IsLauncherProgressWindow(w));
+            if (popup is null) continue;
+            var popupTitle = NativeWindows.GetWindowTitle(popup.Handle);
+            if (string.IsNullOrWhiteSpace(popupTitle)) continue;
+            var (clicked, method) = await NativeWindows.ClickOkAsync(popup, cancellation);
+            if (clicked)
+                report(new(index, "OK подтверждено", $"«{item.Name}»: подтверждено дополнительное окно «{popupTitle}» ({method})"));
+            return;
+        }
     }
 
     private async Task<int> WatchWindowAsync(QueueItem item, int index, uint? processId, string target,
