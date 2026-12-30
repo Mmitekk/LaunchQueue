@@ -104,12 +104,13 @@ internal static class NativeWindows
     }
     internal sealed record WindowInfo(nint Handle, uint ProcessId);
 
-    public static List<WindowInfo> VisibleWindows()
+    public static List<WindowInfo> VisibleWindows(bool includeOwned = false)
     {
         var result = new List<WindowInfo>();
         EnumWindows((window, _) =>
         {
-            if (!IsWindowVisible(window) || GetWindow(window, 4) != 0) return true;
+            if (!IsWindowVisible(window)) return true;
+            if (!includeOwned && GetWindow(window, 4) != 0) return true;
             if (DwmGetWindowAttribute(window, 14, out var cloaked, sizeof(int)) == 0 && cloaked != 0) return true;
             if (!GetWindowRect(window, out var rect) || rect.Right - rect.Left < 80 || rect.Bottom - rect.Top < 50) return true;
             GetWindowThreadProcessId(window, out var pid);
@@ -180,6 +181,7 @@ internal static class NativeWindows
         var title = GetWindowTitle(window.Handle).Trim();
         if (title.Equals("Launcher", StringComparison.OrdinalIgnoreCase)) return true;
         if (title.StartsWith("Launching", StringComparison.OrdinalIgnoreCase)) return true;
+        if (title.Contains("Соединение с базой", StringComparison.OrdinalIgnoreCase)) return true;
         return false;
     }
 

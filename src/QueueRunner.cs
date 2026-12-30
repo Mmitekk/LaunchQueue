@@ -177,7 +177,8 @@ public sealed class QueueRunner
                 NativeWindows.ExpandProcessFamily(family);
                 foreach (var pid in family) processOwners.TryAdd(pid, index);
                 // An earlier window search must not take a later step's instance of the same executable.
-                var allWindows = NativeWindows.VisibleWindows()
+                // Owned dialogs (e.g. Qt5 QDialog like MonstroNexus) have GW_OWNER != 0, so include them when looking for OK.
+                var allWindows = NativeWindows.VisibleWindows(includeOwned: item.ClickOkAfterLaunch)
                     .Where(w => !skippedHandles.Contains(w.Handle))
                     .Where(w => !processOwners.TryGetValue(w.ProcessId, out var owner) || owner <= index).ToList();
                 var windows = item.ClickOkAfterLaunch
