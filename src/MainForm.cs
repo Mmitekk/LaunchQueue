@@ -588,13 +588,11 @@ internal sealed class MainForm : Form
             var previous = profile.Items.Take(i).LastOrDefault(x => x.Enabled);
             if (item.Enabled && previous is { CloseWindowAfterLaunch: true })
                 interval = $"{item.DelaySeconds ?? profile.DefaultDelaySeconds:0.#} с + {previous.CloseDelaySeconds:0.#} с";
-            var afterLaunch = (item.ClickOkAfterLaunch, item.CloseWindowAfterLaunch) switch
-            {
-                (true, true) => $"OK, закрыть {item.CloseDelaySeconds:0.#} с",
-                (true, false) => "Нажать OK",
-                (false, true) => $"Через {item.CloseDelaySeconds:0.#} с",
-                _ => "Нет"
-            };
+            var parts = new List<string>();
+            if (item.ClickOkAfterLaunch) parts.Add("OK");
+            if (item.CloseWindowAfterLaunch) parts.Add($"окно {item.CloseDelaySeconds:0.#} с");
+            if (item.TerminateAfterLaunch) parts.Add($"выкл. {item.TerminateDelaySeconds:0} с");
+            var afterLaunch = parts.Count > 0 ? string.Join(", ", parts) : "Нет";
             var row = grid.Rows[grid.Rows.Add(item.Enabled, i + 1, item.Name, interval, MonitorChoice.LabelFor(item.Monitor),
                 item.WindowMode switch { WindowMode.Maximized => "Развернуть", WindowMode.Minimized => "Свернуть", _ => "Обычное" },
                 afterLaunch,

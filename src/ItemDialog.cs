@@ -14,6 +14,8 @@ internal sealed class ItemDialog : Form
     private readonly CheckBox closeWindow = new() { Text = "Закрыть окно через", AutoSize = true, Margin = new Padding(0, 7, 10, 0) };
     private readonly NumericUpDown closeDelay = Theme.Number(2, 3600, 1);
     private readonly CheckBox clickOk = new() { Text = "Нажать кнопку OK в окне программы (ждёт Launcher, для MonstroNexus и др.)", AutoSize = true, Margin = new Padding(0, 6, 0, 0) };
+    private readonly CheckBox terminate = new() { Text = "Выключить полностью через", AutoSize = true, Margin = new Padding(0, 7, 10, 0) };
+    private readonly NumericUpDown terminateDelay = Theme.Number(60, 86400, 0);
     public QueueItem Item { get; private set; }
 
     public ItemDialog(QueueItem item, decimal defaultDelay, bool isNew)
@@ -21,18 +23,18 @@ internal sealed class ItemDialog : Form
         Item = item.Copy();
         Theme.Style(this);
         Text = isNew ? "Добавить программу" : "Настройка программы";
-        ClientSize = new Size(760, 710);
+        ClientSize = new Size(760, 750);
         FormBorderStyle = FormBorderStyle.FixedDialog;
         MaximizeBox = false;
         MinimizeBox = false;
         StartPosition = FormStartPosition.CenterParent;
         var layout = new TableLayoutPanel
         {
-            Dock = DockStyle.Fill, Padding = new Padding(24), ColumnCount = 2, RowCount = 13
+            Dock = DockStyle.Fill, Padding = new Padding(24), ColumnCount = 2, RowCount = 14
         };
         layout.ColumnStyles.Add(new(SizeType.Absolute, 145));
         layout.ColumnStyles.Add(new(SizeType.Percent, 100));
-        for (var i = 0; i < 11; i++) layout.RowStyles.Add(new(SizeType.Absolute, i == 0 ? 52 : 42));
+        for (var i = 0; i < 12; i++) layout.RowStyles.Add(new(SizeType.Absolute, i == 0 ? 52 : 42));
         layout.RowStyles.Add(new(SizeType.Percent, 100));
         layout.RowStyles.Add(new(SizeType.Absolute, 44));
         var heading = new Label { Text = isNew ? "Новый шаг очереди" : "Параметры запуска", AutoSize = true, Font = new Font(Font, FontStyle.Bold), ForeColor = Theme.Accent };
@@ -66,20 +68,28 @@ internal sealed class ItemDialog : Form
         closeRow.Controls.Add(Theme.Label("с после появления окна", true));
         AddRow(layout, "После запуска", closeRow, 8);
         layout.Controls.Add(clickOk, 1, 9);
-        layout.Controls.Add(enabled, 1, 10);
+        var terminateRow = new FlowLayoutPanel { Dock = DockStyle.Fill, Margin = Padding.Empty, WrapContents = false };
+        terminateRow.Controls.Add(terminate);
+        terminateDelay.Minimum = 1;
+        terminateDelay.Width = 86;
+        terminateDelay.AccessibleName = "Время полного выключения программы в секундах";
+        terminateRow.Controls.Add(terminateDelay);
+        terminateRow.Controls.Add(Theme.Label("с после запуска (даже из трея)", true));
+        AddRow(layout, "Автовыключение", terminateRow, 10);
+        layout.Controls.Add(enabled, 1, 11);
         var note = new Label
         {
-            Text = "«Нажать кнопку OK» пропускает окно загрузки Launcher (Launching …) и нажимает OK в появившемся окне (Win32 / MSAA / MonstroNexus).\n\nЗакрытие работает как крестик, а не завершение процесса. Для Telegram / Discord включите в самой программе сворачивание в трей при закрытии — иначе она может завершиться. Аргументы надёжнее задавать для .exe, а не .lnk.",
+            Text = "«Выключить полностью» завершает процесс (включая свёрнутые в трей программы) после указанного времени.\n«Нажать кнопку OK» пропускает окно загрузки Launcher (Launching …) и нажимает OK (Win32 / MSAA / MonstroNexus).\n\nЗакрытие окна работает как крестик, а не завершение процесса. Аргументы надёжнее задавать для .exe, а не .lnk.",
             Dock = DockStyle.Fill, ForeColor = Theme.Muted, Font = new Font("Segoe UI", 9), Padding = new Padding(0, 4, 0, 0)
         };
-        layout.Controls.Add(note, 0, 11);
+        layout.Controls.Add(note, 0, 12);
         layout.SetColumnSpan(note, 2);
         var buttons = new FlowLayoutPanel { Dock = DockStyle.Fill, FlowDirection = FlowDirection.RightToLeft };
         var save = Theme.Button(isNew ? "Добавить" : "Применить", (_, _) => Commit(), true);
         var cancel = Theme.Button("Отмена", (_, _) => { DialogResult = DialogResult.Cancel; Close(); }, width: 100);
         buttons.Controls.Add(save);
         buttons.Controls.Add(cancel);
-        layout.Controls.Add(buttons, 0, 12);
+        layout.Controls.Add(buttons, 0, 13);
         layout.SetColumnSpan(buttons, 2);
         Controls.Add(layout);
         AcceptButton = save;
@@ -104,6 +114,10 @@ internal sealed class ItemDialog : Form
         closeDelay.Enabled = closeWindow.Checked;
         closeWindow.CheckedChanged += (_, _) => closeDelay.Enabled = closeWindow.Checked;
         clickOk.Checked = item.ClickOkAfterLaunch;
+        terminate.Checked = item.TerminateAfterLaunch;
+        terminateDelay.Value = Math.Clamp(item.TerminateDelaySeconds, 1, 86400);
+        terminateDelay.Enabled = terminate.Checked;
+        terminate.CheckedChanged += (_, _) => terminateDelay.Enabled = terminate.Checked;
         path.Leave += (_, _) => SuggestName();
     }
 
@@ -151,7 +165,9 @@ internal sealed class ItemDialog : Form
                 DelaySeconds = customDelay.Checked ? delay.Value : null,
                 CloseWindowAfterLaunch = closeWindow.Checked,
                 CloseDelaySeconds = closeDelay.Value,
-                ClickOkAfterLaunch = clickOk.Checked
+                ClickOkAfterLaunch = clickOk.Checked,
+                TerminateAfterLaunch = terminate.Checked,
+                TerminateDelaySeconds = terminateDelay.Value
             };
             DialogResult = DialogResult.OK;
             Close();

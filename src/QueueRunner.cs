@@ -48,7 +48,7 @@ public sealed class QueueRunner
                         ? Path.GetDirectoryName(path)! : Environment.ExpandEnvironmentVariables(item.WorkingDirectory);
                     if (!Directory.Exists(directory)) throw new DirectoryNotFoundException($"Рабочая папка не найдена: {directory}");
                     var needsWindow = item.Monitor.Length > 0 || item.WindowMode != WindowMode.Normal || item.CloseWindowAfterLaunch || item.ClickOkAfterLaunch;
-                    var target = needsWindow ? ShellLinks.ResolveTarget(path) : "";
+                    var target = (needsWindow || item.TerminateAfterLaunch) ? ShellLinks.ResolveTarget(path) : "";
                     var before = needsWindow ? NativeWindows.VisibleWindows().Select(w => w.Handle).ToHashSet() : [];
                     report(new(index, "Запуск…", $"Запуск «{item.Name}»"));
                     lastStart.Restart();
@@ -64,6 +64,11 @@ public sealed class QueueRunner
                     try { if (process is not null) pid = (uint)process.Id; }
                     catch (InvalidOperationException) { }
                     if (pid.HasValue) processOwners.TryAdd(pid.Value, index);
+                    if (item.TerminateAfterLaunch)
+                    {
+                        var terminateTask = TerminateAfterDelayAsync(item, index, pid, target, watchCancellation.Token);
+                        watchers.Add(terminateTask);
+                    }
                     if (needsWindow)
                     {
                         var waitSeconds = item.ClickOkAfterLaunch ? Math.Max(profile.WindowWaitSeconds, 90) : profile.WindowWaitSeconds;
@@ -95,6 +100,98 @@ public sealed class QueueRunner
             report(new(-1, "Остановлено", "Очередь остановлена. Дальнейшие запуски, переносы и закрытия отменены; уже отправленное закрытие отменить нельзя."));
         }
         return new(started, failed, warnings, cancelled);
+    }
+
+    private async Task<int> TerminateAfterDelayAsync(QueueItem item, int index, uint? processId, string target, CancellationToken cancellation)
+    {
+        var delay = TimeSpan.FromSeconds((double)item.TerminateDelaySeconds);
+        report(new(index, $"Выкл. через {item.TerminateDelaySeconds:0} с", $"«{item.Name}»: будет полностью выключена (включая трей) через {item.TerminateDelaySeconds:0} с"));
+        var timer = Stopwatch.StartNew();
+        while (timer.Elapsed < delay)
+        {
+            var remaining = delay - timer.Elapsed;
+            if (remaining <= TimeSpan.Zero) break;
+            if (remaining.TotalSeconds <= 10 || (int)remaining.TotalSeconds % 10 == 0)
+                report(new(index, $"Выкл. через {Math.Ceiling(remaining.TotalSeconds):0} с", $"«{item.Name}»: до полного выключения {Math.Ceiling(remaining.TotalSeconds):0} с"));
+            await Task.Delay(remaining > TimeSpan.FromSeconds(1) ? TimeSpan.FromSeconds(1) : remaining, cancellation);
+        }
+        cancellation.ThrowIfCancellationRequested();
+
+        var family = processId.HasValue ? new HashSet<uint> { processId.Value } : [];
+        NativeWindows.ExpandProcessFamily(family);
+        var resolvedTarget = ShellLinks.ResolveTarget(target);
+        var dirPrefix = "";
+        var dir = Path.GetDirectoryName(resolvedTarget);
+        if (!string.IsNullOrWhiteSpace(dir))
+            dirPrefix = dir.TrimEnd(Path.DirectorySeparatorChar) + Path.DirectorySeparatorChar;
+        var procNameNoExt = Path.GetFileNameWithoutExtension(resolvedTarget);
+
+        var targets = new List<Process>();
+        foreach (var proc in Process.GetProcesses())
+        {
+            if (proc.Id == Environment.ProcessId) { proc.Dispose(); continue; }
+            var matched = family.Contains((uint)proc.Id);
+            if (!matched)
+            {
+                try
+                {
+                    var exe = proc.MainModule?.FileName;
+                    if (exe is not null)
+                        matched = string.Equals(exe, resolvedTarget, StringComparison.OrdinalIgnoreCase)
+                            || (dirPrefix.Length > 0 && exe.StartsWith(dirPrefix, StringComparison.OrdinalIgnoreCase));
+                }
+                catch { }
+            }
+            if (!matched && !string.IsNullOrWhiteSpace(procNameNoExt))
+                matched = string.Equals(proc.ProcessName, procNameNoExt, StringComparison.OrdinalIgnoreCase);
+
+            if (matched) targets.Add(proc);
+            else proc.Dispose();
+        }
+
+        if (targets.Count == 0)
+        {
+            report(new(index, "Уже закрыта", $"«{item.Name}»: к моменту автовыключения программа уже не работала"));
+            return 0;
+        }
+
+        try
+        {
+            // Try graceful close first, then kill even if hidden in tray
+            var pids = targets.Select(p => (uint)p.Id).ToHashSet();
+            foreach (var w in NativeWindows.VisibleWindows(includeOwned: true).Where(w => pids.Contains(w.ProcessId)))
+                NativeWindows.RequestClose(w);
+            foreach (var p in targets)
+            {
+                try { if (!p.HasExited) p.CloseMainWindow(); } catch { }
+            }
+            var wait = Stopwatch.StartNew();
+            while (wait.Elapsed < TimeSpan.FromSeconds(2))
+            {
+                if (targets.All(p => { try { return p.HasExited; } catch { return true; } }))
+                    break;
+                await Task.Delay(150, cancellation);
+            }
+            var killed = 0;
+            foreach (var p in targets)
+            {
+                try
+                {
+                    if (!p.HasExited)
+                    {
+                        p.Kill(entireProcessTree: true);
+                        killed++;
+                    }
+                }
+                catch { }
+            }
+            report(new(index, "Выключена", $"«{item.Name}»: выключена полностью ({targets.Count} проц., принудительно: {killed})"));
+            return 0;
+        }
+        finally
+        {
+            foreach (var p in targets) p.Dispose();
+        }
     }
 
     private async Task<int> CloseWindowAsync(QueueItem item, int index, NativeWindows.WindowInfo window, CancellationToken cancellation)

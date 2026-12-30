@@ -18,6 +18,8 @@ public sealed class QueueItem
     public bool CloseWindowAfterLaunch { get; set; }
     public decimal CloseDelaySeconds { get; set; } = 2;
     public bool ClickOkAfterLaunch { get; set; }
+    public bool TerminateAfterLaunch { get; set; }
+    public decimal TerminateDelaySeconds { get; set; } = 60;
     public QueueItem Copy() => (QueueItem)MemberwiseClone();
 }
 
@@ -112,6 +114,8 @@ public static class ProfileStore
                 throw new InvalidDataException("Задержка программы должна быть от 0 до 3600 секунд.");
             if (item.CloseDelaySeconds is < 0 or > 3600)
                 throw new InvalidDataException("Задержка закрытия окна должна быть от 0 до 3600 секунд.");
+            if (item.TerminateDelaySeconds is < 1 or > 86400)
+                throw new InvalidDataException("Время полного выключения программы должно быть от 1 до 86400 секунд.");
             if (!Enum.IsDefined(item.WindowMode)) throw new InvalidDataException("Неизвестный режим окна.");
             if (item.FilePath.IndexOfAny(['\r', '\n', '\0']) >= 0 || item.Arguments.Contains('\0'))
                 throw new InvalidDataException("Путь или аргументы содержат недопустимые символы.");
