@@ -22,14 +22,15 @@ The application UI is currently **Russian only**. This English README does not i
 
 ## Quick start
 
-1. Use Windows x64 with **.NET Desktop Runtime 9 x64**. Desktop Runtime includes WinForms support; the standard .NET Runtime alone is insufficient. Get it from the [official .NET 9 download page](https://dotnet.microsoft.com/download/dotnet/9.0).
-2. Open [dist/LaunchQueue-win-x64.zip](dist/LaunchQueue-win-x64.zip) on GitHub and use the download button to save the actual file, not the web page.
-3. Extract the **entire archive** into a permanent, writable folder. Do not run the EXE inside the ZIP or copy only the EXE.
+1. Requires **Windows 10/11 x64**. **No separate `.NET Desktop Runtime 9` installation is needed** — the runtime is embedded in the release archive.
+2. Download [**`LaunchQueue-win-x64.zip`** (direct link)](https://github.com/Mmitekk/LaunchQueue/releases/latest/download/LaunchQueue-win-x64.zip) from the [Releases](https://github.com/Mmitekk/LaunchQueue/releases) page.
+   > **Do not** use `Code → Download ZIP` — that downloads source code without the prebuilt `app/LaunchQueue.exe` (you would have to run `Build.cmd`).
+3. Extract the **entire archive** into a permanent, writable folder. Do not run the EXE directly inside the ZIP.
 4. Run `app/LaunchQueue.exe`.
 5. Add programs and choose their order, intervals, and monitors.
 6. Save a profile in `profiles/`, then click **«Запустить очередь»** (Run queue) or press `F5`.
 
-The ZIP is a framework-dependent Windows x64 build: .NET must be installed separately. It contains `app/` with the application build files, an empty `profiles/` folder, examples, icons, and READMEs. Source code, tests, and private logs are not included in the distribution.
+The ZIP is a **self-contained** Windows x64 build: `app/LaunchQueue.exe` bundles the .NET 9 Desktop Runtime (no admin rights or runtime download required). It also contains an empty `profiles/` folder, examples, icons, and READMEs. Source code, tests, and private logs are not included in the distribution.
 
 ## Configure a queue
 
@@ -168,7 +169,13 @@ dotnet build .\src\LaunchQueue.csproj -c Release -o .\app
 .\app\LaunchQueue.exe
 ```
 
-The project targets `net9.0-windows` and uses WinForms and Windows system APIs. A `Build.cmd` build also needs an installed runtime when moved to another PC.
+The project targets `net9.0-windows` and uses WinForms and Windows system APIs. A standard `Build.cmd` build requires `.NET Desktop Runtime 9 x64` when moved to another PC.
+
+To build a self-contained single-file EXE that requires no .NET installation:
+
+```powershell
+dotnet publish .\src\LaunchQueue.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\app
+```
 
 ### Tests
 
@@ -202,7 +209,7 @@ Build.cmd                — builds into app/
 
 | Problem | What to check |
 | --- | --- |
-| EXE will not start / asks for .NET | Install Desktop Runtime 9 x64 and extract the entire archive. |
+| EXE will not start / asks for .NET | The ready ZIP already includes .NET 9; make sure you downloaded `LaunchQueue-win-x64.zip` from [Releases](https://github.com/Mmitekk/LaunchQueue/releases), not source code via `Code → Download ZIP`, and extracted the entire archive. If you built from source with `Build.cmd`, install [Desktop Runtime 9 x64](https://dotnet.microsoft.com/download/dotnet/9.0). |
 | File or working directory not found | Correct the item's path; the example JSON does not install apps. Check `.lnk` targets after application updates. |
 | Window not found | Increase the timeout up to 300 s; try a direct `.exe`. Store apps, `.appref-ms`, wrappers, and game launchers may not match a window. |
 | Window cannot be moved / closed | Check fullscreen mode and privilege levels. Elevated target apps may block control; running LaunchQueue as administrator also elevates the commands it launches. |

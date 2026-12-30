@@ -22,14 +22,15 @@ LaunchQueue — настольная программа для Windows: запу
 
 ## Быстрый старт
 
-1. Нужна Windows x64 с **.NET Desktop Runtime 9 x64**. Именно Desktop Runtime содержит поддержку WinForms; обычного .NET Runtime недостаточно. Загрузка: [официальная страница .NET 9](https://dotnet.microsoft.com/download/dotnet/9.0).
-2. Откройте [dist/LaunchQueue-win-x64.zip](dist/LaunchQueue-win-x64.zip) на GitHub и скачайте сам файл кнопкой загрузки, а не сохраняйте веб-страницу.
-3. Распакуйте **весь архив** в постоянную папку с правом записи. Не запускайте EXE внутри ZIP и не переносите только EXE.
+1. Нужна **Windows 10/11 x64**. **Устанавливать `.NET Desktop Runtime 9` не нужно** — среда выполнения уже встроена в готовый архив.
+2. Скачайте [**`LaunchQueue-win-x64.zip`** (прямая ссылка)](https://github.com/Mmitekk/LaunchQueue/releases/latest/download/LaunchQueue-win-x64.zip) со страницы [Releases](https://github.com/Mmitekk/LaunchQueue/releases).
+   > **Не нажимайте** зелёную кнопку `Code → Download ZIP` — она скачивает исходный код без готового `app/LaunchQueue.exe` (для него придётся запускать `Build.cmd`).
+3. Распакуйте **весь архив** в постоянную папку с правом записи. Не запускайте EXE прямо внутри ZIP.
 4. Запустите `app/LaunchQueue.exe`.
 5. Добавьте программы, выберите порядок, интервалы и мониторы.
 6. Сохраните профиль в `profiles/` и нажмите **«Запустить очередь»** или `F5`.
 
-ZIP — framework-dependent сборка для Windows x64: среда .NET устанавливается отдельно. Архив содержит `app/` с файлами сборки, пустую папку `profiles/`, примеры, иконки и README. Исходники, тесты и личные журналы в дистрибутив не входят.
+ZIP — **self-contained** (автономная) сборка для Windows x64: `app/LaunchQueue.exe` уже содержит .NET 9 Desktop Runtime (права администратора и интернет для запуска не нужны). Также в архиве есть пустая папка `profiles/`, примеры, иконки и README. Исходники, тесты и личные журналы в дистрибутив не входят.
 
 ## Настройка очереди
 
@@ -168,7 +169,13 @@ dotnet build .\src\LaunchQueue.csproj -c Release -o .\app
 .\app\LaunchQueue.exe
 ```
 
-Проект использует `net9.0-windows`, WinForms и системные API Windows. Сборка через `Build.cmd` также требует установленную среду выполнения при переносе на другой ПК.
+Проект использует `net9.0-windows`, WinForms и системные API Windows. Обычная сборка через `Build.cmd` требует установленный `.NET Desktop Runtime 9 x64` при переносе на другой ПК.
+
+Чтобы собрать автономный (self-contained) один EXE, не требующий установки .NET:
+
+```powershell
+dotnet publish .\src\LaunchQueue.csproj -c Release -r win-x64 --self-contained true -p:PublishSingleFile=true -p:IncludeNativeLibrariesForSelfExtract=true -p:EnableCompressionInSingleFile=true -o .\app
+```
 
 ### Проверки
 
@@ -202,7 +209,7 @@ Build.cmd                — сборка в app/
 
 | Проблема | Что проверить |
 | --- | --- |
-| EXE не запускается / запрашивает .NET | Установите Desktop Runtime 9 x64 и распакуйте весь архив. |
+| EXE не запускается / запрашивает .NET | Готовый ZIP уже содержит .NET 9; проверьте, что скачали `LaunchQueue-win-x64.zip` из [Releases](https://github.com/Mmitekk/LaunchQueue/releases), а не исходники через `Code → Download ZIP`, и полностью распаковали архив. Если собирали через `Build.cmd` — установите [Desktop Runtime 9 x64](https://dotnet.microsoft.com/download/dotnet/9.0). |
 | Файл или рабочая папка не найдены | Исправьте путь в шаге; пример JSON не устанавливает приложения. Проверьте цель `.lnk` после обновления программы. |
 | Окно не найдено | Увеличьте ожидание до 300 с; попробуйте прямой `.exe`. Store-приложения, `.appref-ms`, посредники и игровые лаунчеры могут не сопоставляться с окном. |
 | Окно не переносится / не закрывается | Проверьте полноэкранный режим и уровень прав. Повышенные права целевой программы могут блокировать управление; запуск LaunchQueue от администратора повышает права всех запускаемых им команд. |
