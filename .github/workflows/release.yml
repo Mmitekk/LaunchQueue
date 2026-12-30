@@ -1,0 +1,70 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - 'v*'
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: 'Release tag (e.g. v1.1.0)'
+        required: true
+        default: 'v1.1.0'
+
+permissions:
+  contents: write
+
+jobs:
+  build-and-release:
+    runs-on: windows-latest
+
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '9.0.x'
+
+      - name: Publish self-contained single-file build
+        shell: pwsh
+        run: |
+          dotnet publish .\src\LaunchQueue.csproj -c Release -r win-x64 --self-contained true `
+            -p:PublishSingleFile=true `
+            -p:IncludeNativeLibrariesForSelfExtract=true `
+            -p:EnableCompressionInSingleFile=true `
+            -o .\stage\app --nologo
+
+      - name: Package LaunchQueue-win-x64.zip
+        shell: pwsh
+        run: |
+          New-Item -ItemType Directory -Path .\stage\profiles -Force | Out-Null
+          New-Item -ItemType Directory -Path .\stage\docs -Force | Out-Null
+          New-Item -ItemType Directory -Path .\stage\examples -Force | Out-Null
+
+          Copy-Item .\README.md .\stage\
+          Copy-Item .\README.en.md .\stage\
+          Copy-Item .\LaunchQueue-icon.ico .\stage\
+          Copy-Item .\LaunchQueue-icon.png .\stage\
+          Copy-Item .\docs\program-settings.png .\stage\docs\
+          Copy-Item .\docs\screenshot.png .\stage\docs\
+          Copy-Item .\examples\messengers.json .\stage\examples\
+
+          Add-Type -AssemblyName System.IO.Compression
+          Add-Type -AssemblyName System.IO.Compression.FileSystem
+          $zipPath = Join-Path $PWD "LaunchQueue-win-x64.zip"
+          [System.IO.Compression.ZipFile]::CreateFromDirectory((Join-Path $PWD "stage"), $zipPath, [System.IO.Compression.CompressionLevel]::Optimal, $false)
+
+          $zip = [System.IO.Compression.ZipFile]::Open($zipPath, [System.IO.Compression.ZipArchiveMode]::Update)
+          if (-not ($zip.Entries | Where-Object { $_.FullName -eq "profiles/" -or $_.FullName -eq "profiles\" })) {
+            $zip.CreateEntry("profiles/") | Out-Null
+          }
+          $zip.Dispose()
+
+      - name: Publish GitHub Release
+        shell: pwsh
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          $tag = if ("${{ github.event_name }}" -eq "workflow_dispatch") { "${{ inputs.tag }}" } else { "${{ github.ref_name }}" }
+          $notes = "Автономная сборка для Windows 10/11 x64: ``app/LaunchQueue.exe`` уже содержит .NET 9 Desktop Runtime — дополнительно ничего устанавливать не нужно (права администратора тоже не требуются).`n`nРаспакуйте весь архив в постоянную папку и запустите ``app/LaunchQueue.exe``."
+          gh release create $tag .\LaunchQueue-win-x64.zip --title "LaunchQueue $tag (Self-contained Win x64)" --notes $notes --latest
