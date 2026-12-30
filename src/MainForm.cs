@@ -17,6 +17,7 @@ internal sealed class MainForm : Form
     private readonly NumericUpDown defaultDelay = Theme.Number(3, 3600, 1);
     private readonly NumericUpDown windowWait = Theme.Number(30, 300);
     private readonly CheckBox continueOnError = new() { Text = "Продолжать при ошибке запуска", Checked = true, AutoSize = true, Margin = new Padding(10, 7, 0, 0) };
+    private readonly CheckBox autoRunOnStartup = new() { Text = "Автозапуск очереди при старте программы", AutoSize = true, Margin = new Padding(14, 7, 0, 0) };
     private readonly DataGridView grid = new();
     private readonly Label empty = new() { Text = "Ваша очередь начинается здесь\n\nДобавьте программу, выберите её монитор и задержку.\nМожно перетащить сюда файлы .exe или ярлыки.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.Muted, BackColor = Theme.Surface };
     private readonly Label summary = Theme.Label("0 программ", true);
@@ -70,6 +71,8 @@ internal sealed class MainForm : Form
         windowWait.Minimum = 1;
         windowWait.ValueChanged += (_, _) => { if (!updating) { profile.WindowWaitSeconds = (int)windowWait.Value; MarkDirty(); } };
         continueOnError.CheckedChanged += (_, _) => { if (!updating) { profile.ContinueOnError = continueOnError.Checked; MarkDirty(); } };
+        autoRunOnStartup.Checked = LoadAutoRunSetting();
+        autoRunOnStartup.CheckedChanged += (_, _) => { if (!updating) SaveAutoRunSetting(autoRunOnStartup.Checked); };
         profileName.TextChanged += (_, _) => { if (!updating) { profile.Name = profileName.Text; MarkDirty(); } };
         workMinutes.Minimum = 1;
         shutdownEnabled.CheckedChanged += (_, _) => { if (!updating) { profile.Shutdown.Enabled = shutdownEnabled.Checked; MarkDirty(); } };
@@ -110,7 +113,11 @@ internal sealed class MainForm : Form
             catch (Exception ex) { AppendLog($"Последний профиль не открыт: {ex.Message}", Theme.Warning); }
         }
         SyncProfile();
-        Shown += async (_, _) => { if (this.autoRun) await StartQueueAsync(); };
+        Shown += async (_, _) =>
+        {
+            if (this.autoRun || (autoRunOnStartup.Checked && profilePath is not null && profile.Items.Any(x => x.Enabled)))
+                await StartQueueAsync();
+        };
     }
 
     private void BuildLayout()
@@ -229,9 +236,10 @@ internal sealed class MainForm : Form
         windowWait.AccessibleName = "Ожидание окна в секундах";
         values.Controls.Add(windowWait);
         values.Controls.Add(continueOnError);
+        values.Controls.Add(autoRunOnStartup);
         settings.Controls.Add(values, 0, 0);
         settings.Controls.Add(Theme.Label("Первый шаг — сразу. Закрытие окна добавляет ожидание перед следующим шагом. Двойной щелчок по строке — настройка.", true), 0, 1);
-        editingControls.AddRange([defaultDelay, windowWait, continueOnError]);
+        editingControls.AddRange([defaultDelay, windowWait, continueOnError, autoRunOnStartup]);
         layout.Controls.Add(settings, 0, 3);
 
         var launchRow = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 9, 0, 0) };
@@ -730,6 +738,21 @@ internal sealed class MainForm : Form
         try { File.WriteAllText(Path.Combine(root, "last-profile.txt"), profilePath); }
         catch (IOException ex) { AppendLog($"Не удалось запомнить последний профиль: {ex.Message}", Theme.Warning); }
         catch (UnauthorizedAccessException ex) { AppendLog($"Не удалось запомнить последний профиль: {ex.Message}", Theme.Warning); }
+    }
+    private bool LoadAutoRunSetting()
+    {
+        try
+        {
+            var file = Path.Combine(root, "autorun.txt");
+            return File.Exists(file) && File.ReadAllText(file).Trim() == "1";
+        }
+        catch { return false; }
+    }
+    private void SaveAutoRunSetting(bool enabled)
+    {
+        try { File.WriteAllText(Path.Combine(root, "autorun.txt"), enabled ? "1" : "0"); }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        { AppendLog($"Не удалось сохранить настройку автозапуска: {ex.Message}", Theme.Warning); }
     }
     private void CreateShortcut()
     {

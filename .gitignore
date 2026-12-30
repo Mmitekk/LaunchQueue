@@ -5,6 +5,7 @@
 /publish/
 **/logs/
 **/last-profile.txt
+**/autorun.txt
 /profiles/*
 !/profiles/.gitkeep
 /tests/artifacts/
