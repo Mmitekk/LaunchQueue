@@ -240,8 +240,8 @@ internal static class NativeWindows
             var width = clientRect.Right - clientRect.Left;
             var height = clientRect.Bottom - clientRect.Top;
             // OK button sits immediately to the left of Cancel in the bottom-right corner
-            var clientX = Math.Max(0, width - (int)Math.Round(122 * scale));
-            var clientY = Math.Max(0, height - (int)Math.Round(22 * scale));
+            var clientX = Math.Max(0, width - (int)Math.Round(135 * scale));
+            var clientY = Math.Max(0, height - (int)Math.Round(24 * scale));
             nint lParam = (nint)((clientY << 16) | (clientX & 0xFFFF));
             PostMessageW(window.Handle, 0x0200, 0, lParam); // WM_MOUSEMOVE
             await Task.Delay(40, cancellation);

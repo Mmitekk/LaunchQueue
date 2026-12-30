@@ -66,8 +66,9 @@ public sealed class QueueRunner
                     if (pid.HasValue) processOwners.TryAdd(pid.Value, index);
                     if (needsWindow)
                     {
-                        report(new(index, "Ожидание окна", $"«{item.Name}» запущена; ищем окно до {profile.WindowWaitSeconds} с"));
-                        var windowTask = WatchWindowAsync(item, index, pid, target, before, processOwners, profile.WindowWaitSeconds, watchCancellation.Token);
+                        var waitSeconds = item.ClickOkAfterLaunch ? Math.Max(profile.WindowWaitSeconds, 90) : profile.WindowWaitSeconds;
+                        report(new(index, "Ожидание окна", $"«{item.Name}» запущена; ищем окно до {waitSeconds} с"));
+                        var windowTask = WatchWindowAsync(item, index, pid, target, before, processOwners, waitSeconds, watchCancellation.Token);
                         if (item.CloseWindowAfterLaunch || item.ClickOkAfterLaunch)
                         {
                             warnings += await windowTask;
