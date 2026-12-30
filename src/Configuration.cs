@@ -21,6 +21,24 @@ public sealed class QueueItem
     public QueueItem Copy() => (QueueItem)MemberwiseClone();
 }
 
+public sealed class ShutdownItem
+{
+    public string Name { get; set; } = "";
+    public string FilePath { get; set; } = "";
+    public bool Enabled { get; set; } = true;
+}
+
+public sealed class ShutdownPlan
+{
+    public bool Enabled { get; set; }
+    public int WorkDurationMinutes { get; set; } = 60;
+    public bool CloseInOrder { get; set; } = true;
+    public decimal DelayBetweenSeconds { get; set; } = 2;
+    public bool ForceClose { get; set; }
+    public bool ShutdownComputer { get; set; }
+    public List<ShutdownItem> Items { get; set; } = [];
+}
+
 public sealed class QueueProfile
 {
     public int Version { get; set; } = 1;
@@ -29,6 +47,7 @@ public sealed class QueueProfile
     public int WindowWaitSeconds { get; set; } = 30;
     public bool ContinueOnError { get; set; } = true;
     public List<QueueItem> Items { get; set; } = [];
+    public ShutdownPlan Shutdown { get; set; } = new();
 }
 
 public static class ProfileStore
@@ -96,6 +115,18 @@ public static class ProfileStore
             if (!Enum.IsDefined(item.WindowMode)) throw new InvalidDataException("Неизвестный режим окна.");
             if (item.FilePath.IndexOfAny(['\r', '\n', '\0']) >= 0 || item.Arguments.Contains('\0'))
                 throw new InvalidDataException("Путь или аргументы содержат недопустимые символы.");
+        }
+        profile.Shutdown ??= new();
+        profile.Shutdown.Items ??= [];
+        if (profile.Shutdown.WorkDurationMinutes is < 1 or > 1440)
+            throw new InvalidDataException("Общее время работы должно быть от 1 до 1440 минут.");
+        if (profile.Shutdown.DelayBetweenSeconds is < 0 or > 300)
+            throw new InvalidDataException("Пауза между закрытиями должна быть от 0 до 300 секунд.");
+        foreach (var s in profile.Shutdown.Items)
+        {
+            if (s is null || string.IsNullOrWhiteSpace(s.FilePath))
+                throw new InvalidDataException("У одной из программ в списке завершения не указан путь или имя процесса.");
+            s.Name ??= "";
         }
     }
 }

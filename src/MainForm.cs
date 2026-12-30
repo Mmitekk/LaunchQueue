@@ -30,6 +30,26 @@ internal sealed class MainForm : Form
     private readonly Dictionary<int, (string Text, Color Color)> statuses = [];
     private string lastLog = "";
 
+    // Shutdown tab state & controls
+    private CancellationTokenSource? shutdownRunning;
+    private Panel launchTabPanel = null!;
+    private Panel shutdownTabPanel = null!;
+    private Button tabLaunchButton = null!;
+    private Button tabShutdownButton = null!;
+    private readonly CheckBox shutdownEnabled = new() { Text = "Автоматически запускать таймер после очереди запуска", AutoSize = true, Margin = new Padding(0, 7, 16, 0) };
+    private readonly NumericUpDown workMinutes = Theme.Number(60, 1440);
+    private readonly CheckBox closeInOrder = new() { Text = "Закрывать по очереди (пауза между программами, с):", Checked = true, AutoSize = true, Margin = new Padding(0, 7, 8, 0) };
+    private readonly NumericUpDown shutdownDelay = Theme.Number(2, 300, 1);
+    private readonly CheckBox forceClose = new() { Text = "Принудительно завершать, если не закрылось за 5 с", AutoSize = true, Margin = new Padding(0, 7, 16, 0) };
+    private readonly CheckBox shutdownComputer = new() { Text = "Выключить компьютер после закрытия программ (отсрочка 30 с)", AutoSize = true, Margin = new Padding(0, 7, 16, 0) };
+    private readonly Label timerLabel = new() { Text = "Таймер не запущен", AutoSize = true, ForeColor = Theme.Muted, Font = new Font("Segoe UI Semibold", 11), Margin = new Padding(12, 8, 0, 0) };
+    private readonly DataGridView shutdownGrid = new();
+    private readonly Label shutdownEmpty = new() { Text = "Список завершения пуст\n\nНажмите «+ Из очереди запуска», чтобы скопировать программы и задать свой порядок закрытия,\nили «+ Добавить .exe» для любых других программ.", Dock = DockStyle.Fill, TextAlign = ContentAlignment.MiddleCenter, ForeColor = Theme.Muted, BackColor = Theme.Surface };
+    private Button startTimerButton = null!;
+    private Button stopTimerButton = null!;
+    private Button runShutdownNowButton = null!;
+    private readonly Dictionary<int, (string Text, Color Color)> shutdownStatuses = [];
+
     public MainForm(string? initialProfile, bool autoRun, bool closeAfter)
     {
         this.autoRun = autoRun;
@@ -51,6 +71,13 @@ internal sealed class MainForm : Form
         windowWait.ValueChanged += (_, _) => { if (!updating) { profile.WindowWaitSeconds = (int)windowWait.Value; MarkDirty(); } };
         continueOnError.CheckedChanged += (_, _) => { if (!updating) { profile.ContinueOnError = continueOnError.Checked; MarkDirty(); } };
         profileName.TextChanged += (_, _) => { if (!updating) { profile.Name = profileName.Text; MarkDirty(); } };
+        workMinutes.Minimum = 1;
+        shutdownEnabled.CheckedChanged += (_, _) => { if (!updating) { profile.Shutdown.Enabled = shutdownEnabled.Checked; MarkDirty(); } };
+        workMinutes.ValueChanged += (_, _) => { if (!updating) { profile.Shutdown.WorkDurationMinutes = (int)workMinutes.Value; MarkDirty(); } };
+        closeInOrder.CheckedChanged += (_, _) => { if (!updating) { profile.Shutdown.CloseInOrder = closeInOrder.Checked; shutdownDelay.Enabled = closeInOrder.Checked; MarkDirty(); } };
+        shutdownDelay.ValueChanged += (_, _) => { if (!updating) { profile.Shutdown.DelayBetweenSeconds = shutdownDelay.Value; MarkDirty(); } };
+        forceClose.CheckedChanged += (_, _) => { if (!updating) { profile.Shutdown.ForceClose = forceClose.Checked; MarkDirty(); } };
+        shutdownComputer.CheckedChanged += (_, _) => { if (!updating) { profile.Shutdown.ShutdownComputer = shutdownComputer.Checked; MarkDirty(); } };
         DragEnter += (_, e) => { if (running is null && e.Data?.GetDataPresent(DataFormats.FileDrop) == true) e.Effect = DragDropEffects.Copy; };
         DragDrop += (_, e) =>
         {
@@ -88,18 +115,28 @@ internal sealed class MainForm : Form
 
     private void BuildLayout()
     {
-        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(26, 20, 26, 20), ColumnCount = 1, RowCount = 9 };
-        foreach (var height in new[] { 72, 48, 46 }) layout.RowStyles.Add(new(SizeType.Absolute, height));
-        layout.RowStyles.Add(new(SizeType.Percent, 100));
-        foreach (var height in new[] { 48, 90, 63, 28, 132 }) layout.RowStyles.Add(new(SizeType.Absolute, height));
+        var rootLayout = new TableLayoutPanel { Dock = DockStyle.Fill, Padding = new Padding(26, 20, 26, 20), ColumnCount = 1, RowCount = 5 };
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 72));
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 48));
+        rootLayout.RowStyles.Add(new(SizeType.Percent, 100));
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 28));
+        rootLayout.RowStyles.Add(new(SizeType.Absolute, 132));
+
         var header = new Panel { Dock = DockStyle.Fill };
         header.Controls.Add(new Label { Text = "LaunchQueue", Location = new Point(0, 0), AutoSize = true, Font = new Font("Segoe UI Semibold", 25), ForeColor = Theme.Text });
         header.Controls.Add(new Label { Text = "ВАШИ ПРОГРАММЫ. В НУЖНОМ ПОРЯДКЕ. НА СВОИХ ЭКРАНАХ.", Location = new Point(3, 48), AutoSize = true, Font = new Font("Segoe UI", 8), ForeColor = Theme.Muted });
-        var monitors = Theme.Button($"Мониторы: {Screen.AllScreens.Length}", (_, _) => ShowMonitors(), width: 140);
-        monitors.Anchor = AnchorStyles.Top | AnchorStyles.Right;
-        header.Controls.Add(monitors);
-        header.Resize += (_, _) => monitors.Location = new Point(header.Width - monitors.Width, 12);
-        layout.Controls.Add(header, 0, 0);
+
+        tabLaunchButton = Theme.Button("Очередь запуска", (_, _) => SwitchTab(false), true, 165);
+        tabShutdownButton = Theme.Button("Таймер и выключение", (_, _) => SwitchTab(true), false, 195);
+        var monitors = Theme.Button($"Мониторы: {Screen.AllScreens.Length}", (_, _) => ShowMonitors(), width: 135);
+        var headerRight = new FlowLayoutPanel { AutoSize = true, WrapContents = false, FlowDirection = FlowDirection.LeftToRight, Anchor = AnchorStyles.Top | AnchorStyles.Right, Margin = Padding.Empty };
+        headerRight.Controls.Add(tabLaunchButton);
+        headerRight.Controls.Add(tabShutdownButton);
+        headerRight.Controls.Add(monitors);
+        header.Controls.Add(headerRight);
+        header.Resize += (_, _) => headerRight.Location = new Point(Math.Max(0, header.Width - headerRight.PreferredSize.Width), 12);
+        rootLayout.Controls.Add(header, 0, 0);
+
         var toolbar = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 3, 0, 0) };
         toolbar.Controls.Add(EditButton("Новая", (_, _) => NewProfile(), 90));
         toolbar.Controls.Add(EditButton("Открыть…", (_, _) => OpenProfile(), 110));
@@ -107,7 +144,51 @@ internal sealed class MainForm : Form
         toolbar.Controls.Add(EditButton("Сохранить как…", (_, _) => SaveProfile(true), 155));
         toolbar.Controls.Add(EditButton("Создать ярлык…", (_, _) => CreateShortcut(), 170));
         toolbar.Controls.Add(Theme.Button("Как пользоваться", (_, _) => Help(), width: 170));
-        layout.Controls.Add(toolbar, 0, 1);
+        rootLayout.Controls.Add(toolbar, 0, 1);
+
+        var tabHost = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        launchTabPanel = BuildLaunchTabPanel();
+        shutdownTabPanel = BuildShutdownTabPanel();
+        shutdownTabPanel.Visible = false;
+        tabHost.Controls.Add(launchTabPanel);
+        tabHost.Controls.Add(shutdownTabPanel);
+        rootLayout.Controls.Add(tabHost, 0, 2);
+
+        var logHeading = new Panel { Dock = DockStyle.Fill };
+        logHeading.Controls.Add(Theme.Label("ЖУРНАЛ ЗАПУСКА", true));
+        fileLabel.AutoSize = false;
+        fileLabel.Dock = DockStyle.Right;
+        fileLabel.Width = 850;
+        fileLabel.TextAlign = ContentAlignment.MiddleRight;
+        fileLabel.AutoEllipsis = true;
+        logHeading.Controls.Add(fileLabel);
+        rootLayout.Controls.Add(logHeading, 0, 3);
+        rootLayout.Controls.Add(log, 0, 4);
+        Controls.Add(rootLayout);
+    }
+
+    private void SwitchTab(bool showShutdown)
+    {
+        launchTabPanel.Visible = !showShutdown;
+        shutdownTabPanel.Visible = showShutdown;
+        tabLaunchButton.BackColor = !showShutdown ? Theme.Accent : Theme.Input;
+        tabLaunchButton.ForeColor = !showShutdown ? Theme.Background : Theme.Text;
+        tabLaunchButton.FlatAppearance.BorderColor = !showShutdown ? Theme.Accent : Theme.Border;
+        tabShutdownButton.BackColor = showShutdown ? Theme.Accent : Theme.Input;
+        tabShutdownButton.ForeColor = showShutdown ? Theme.Background : Theme.Text;
+        tabShutdownButton.FlatAppearance.BorderColor = showShutdown ? Theme.Accent : Theme.Border;
+    }
+
+    private Panel BuildLaunchTabPanel()
+    {
+        var panel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
+        layout.RowStyles.Add(new(SizeType.Absolute, 46));
+        layout.RowStyles.Add(new(SizeType.Percent, 100));
+        layout.RowStyles.Add(new(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new(SizeType.Absolute, 90));
+        layout.RowStyles.Add(new(SizeType.Absolute, 63));
+
         var titleRow = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 3, Margin = Padding.Empty };
         titleRow.ColumnStyles.Add(new(SizeType.Absolute, 90));
         titleRow.ColumnStyles.Add(new(SizeType.Percent, 100));
@@ -119,13 +200,15 @@ internal sealed class MainForm : Form
         summary.Margin = new Padding(5, 0, 0, 0);
         titleRow.Controls.Add(summary, 2, 0);
         editingControls.Add(profileName);
-        layout.Controls.Add(titleRow, 0, 2);
+        layout.Controls.Add(titleRow, 0, 0);
+
         ConfigureGrid();
         var gridPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(1) };
         gridPanel.Controls.Add(grid);
         gridPanel.Controls.Add(empty);
         empty.BringToFront();
-        layout.Controls.Add(gridPanel, 0, 3);
+        layout.Controls.Add(gridPanel, 0, 1);
+
         var rowTools = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 7, 0, 0) };
         rowTools.Controls.Add(EditButton("+ Добавить программу", (_, _) => AddItem(), 215));
         rowTools.Controls.Add(EditButton("Из меню «Пуск»", (_, _) => AddInstalled(), 160));
@@ -133,7 +216,8 @@ internal sealed class MainForm : Form
         rowTools.Controls.Add(EditButton("Выше", (_, _) => MoveItem(-1), 82));
         rowTools.Controls.Add(EditButton("Ниже", (_, _) => MoveItem(1), 82));
         rowTools.Controls.Add(EditButton("Удалить", (_, _) => DeleteItem(), 100));
-        layout.Controls.Add(rowTools, 0, 4);
+        layout.Controls.Add(rowTools, 0, 2);
+
         var settings = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(0, 9, 0, 0) };
         settings.RowStyles.Add(new(SizeType.Absolute, 37));
         settings.RowStyles.Add(new(SizeType.Percent, 100));
@@ -148,7 +232,8 @@ internal sealed class MainForm : Form
         settings.Controls.Add(values, 0, 0);
         settings.Controls.Add(Theme.Label("Первый шаг — сразу. Закрытие окна добавляет ожидание перед следующим шагом. Двойной щелчок по строке — настройка.", true), 0, 1);
         editingControls.AddRange([defaultDelay, windowWait, continueOnError]);
-        layout.Controls.Add(settings, 0, 5);
+        layout.Controls.Add(settings, 0, 3);
+
         var launchRow = new Panel { Dock = DockStyle.Fill, Padding = new Padding(0, 9, 0, 0) };
         var launchButtons = new FlowLayoutPanel { Dock = DockStyle.Left, Width = 355, WrapContents = false };
         launchButtons.Controls.Add(runButton);
@@ -161,18 +246,256 @@ internal sealed class MainForm : Form
         launchRow.Controls.Add(status);
         status.BringToFront();
         launchRow.Controls.Add(progress);
-        layout.Controls.Add(launchRow, 0, 6);
-        var logHeading = new Panel { Dock = DockStyle.Fill };
-        logHeading.Controls.Add(Theme.Label("ЖУРНАЛ ЗАПУСКА", true));
-        fileLabel.AutoSize = false;
-        fileLabel.Dock = DockStyle.Right;
-        fileLabel.Width = 850;
-        fileLabel.TextAlign = ContentAlignment.MiddleRight;
-        fileLabel.AutoEllipsis = true;
-        logHeading.Controls.Add(fileLabel);
-        layout.Controls.Add(logHeading, 0, 7);
-        layout.Controls.Add(log, 0, 8);
-        Controls.Add(layout);
+        layout.Controls.Add(launchRow, 0, 4);
+
+        panel.Controls.Add(layout);
+        return panel;
+    }
+
+    private Panel BuildShutdownTabPanel()
+    {
+        var panel = new Panel { Dock = DockStyle.Fill, Margin = Padding.Empty };
+        var layout = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 5, Margin = Padding.Empty };
+        layout.RowStyles.Add(new(SizeType.Absolute, 44));
+        layout.RowStyles.Add(new(SizeType.Absolute, 44));
+        layout.RowStyles.Add(new(SizeType.Percent, 100));
+        layout.RowStyles.Add(new(SizeType.Absolute, 48));
+        layout.RowStyles.Add(new(SizeType.Absolute, 96));
+
+        var timerRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 4, 0, 0) };
+        timerRow.Controls.Add(shutdownEnabled);
+        timerRow.Controls.Add(Theme.Label("Общее время работы:", true));
+        workMinutes.Width = 76;
+        timerRow.Controls.Add(workMinutes);
+        timerRow.Controls.Add(Theme.Label("мин", true));
+        timerRow.Controls.Add(timerLabel);
+        layout.Controls.Add(timerRow, 0, 0);
+
+        var modeRow = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 4, 0, 0) };
+        modeRow.Controls.Add(closeInOrder);
+        shutdownDelay.Width = 70;
+        modeRow.Controls.Add(shutdownDelay);
+        modeRow.Controls.Add(forceClose);
+        layout.Controls.Add(modeRow, 0, 1);
+
+        ConfigureShutdownGrid();
+        var gridPanel = new Panel { Dock = DockStyle.Fill, BackColor = Theme.Surface, Padding = new Padding(1) };
+        gridPanel.Controls.Add(shutdownGrid);
+        gridPanel.Controls.Add(shutdownEmpty);
+        shutdownEmpty.BringToFront();
+        layout.Controls.Add(gridPanel, 0, 2);
+
+        var rowTools = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 7, 0, 0) };
+        rowTools.Controls.Add(EditButton("+ Из очереди запуска", (_, _) => CopyFromLaunchQueue(), 200));
+        rowTools.Controls.Add(EditButton("+ Добавить .exe", (_, _) => AddShutdownExe(), 155));
+        rowTools.Controls.Add(EditButton("Выше", (_, _) => MoveShutdownItem(-1), 82));
+        rowTools.Controls.Add(EditButton("Ниже", (_, _) => MoveShutdownItem(1), 82));
+        rowTools.Controls.Add(EditButton("Удалить", (_, _) => DeleteShutdownItem(), 100));
+        layout.Controls.Add(rowTools, 0, 3);
+
+        var bottom = new TableLayoutPanel { Dock = DockStyle.Fill, ColumnCount = 1, RowCount = 2, Padding = new Padding(0, 6, 0, 0) };
+        bottom.RowStyles.Add(new(SizeType.Absolute, 36));
+        bottom.RowStyles.Add(new(SizeType.Absolute, 52));
+        bottom.Controls.Add(shutdownComputer, 0, 0);
+
+        var actions = new FlowLayoutPanel { Dock = DockStyle.Fill, WrapContents = false, Padding = new Padding(0, 6, 0, 0) };
+        startTimerButton = Theme.Button("Запустить таймер", async (_, _) => await StartShutdownTimerAsync(false), true, 185);
+        stopTimerButton = Theme.Button("Остановить таймер", (_, _) => shutdownRunning?.Cancel(), false, 185);
+        stopTimerButton.Enabled = false;
+        runShutdownNowButton = Theme.Button("Закрыть сейчас", async (_, _) => await StartShutdownTimerAsync(true), false, 155);
+        var cancelPcShutdown = Theme.Button("Отменить выключение ПК", (_, _) => ShutdownRunner.CancelSystemShutdown((msg, warn) => AppendLog(msg, warn ? Theme.Warning : Theme.Accent)), false, 230);
+        actions.Controls.AddRange([startTimerButton, stopTimerButton, runShutdownNowButton, cancelPcShutdown]);
+        bottom.Controls.Add(actions, 0, 1);
+        layout.Controls.Add(bottom, 0, 4);
+
+        editingControls.AddRange([shutdownEnabled, workMinutes, closeInOrder, shutdownDelay, forceClose, shutdownComputer]);
+        panel.Controls.Add(layout);
+        return panel;
+    }
+
+    private void ConfigureShutdownGrid()
+    {
+        shutdownGrid.Dock = DockStyle.Fill;
+        shutdownGrid.BackgroundColor = Theme.Surface;
+        shutdownGrid.BorderStyle = BorderStyle.None;
+        shutdownGrid.AllowUserToAddRows = false;
+        shutdownGrid.AllowUserToDeleteRows = false;
+        shutdownGrid.AllowUserToResizeRows = false;
+        shutdownGrid.RowHeadersVisible = false;
+        shutdownGrid.MultiSelect = false;
+        shutdownGrid.SelectionMode = DataGridViewSelectionMode.FullRowSelect;
+        shutdownGrid.AutoSizeColumnsMode = DataGridViewAutoSizeColumnsMode.Fill;
+        shutdownGrid.EnableHeadersVisualStyles = false;
+        shutdownGrid.ColumnHeadersHeight = 42;
+        shutdownGrid.ColumnHeadersHeightSizeMode = DataGridViewColumnHeadersHeightSizeMode.DisableResizing;
+        shutdownGrid.ColumnHeadersDefaultCellStyle = new() { BackColor = Theme.Input, ForeColor = Theme.Muted, SelectionBackColor = Theme.Input, Padding = new Padding(6, 0, 0, 0), Font = new Font("Segoe UI", 9) };
+        shutdownGrid.DefaultCellStyle = new() { BackColor = Theme.Surface, ForeColor = Theme.Text, SelectionBackColor = Color.FromArgb(45, 68, 76), SelectionForeColor = Theme.Text, Padding = new Padding(6, 0, 0, 0) };
+        shutdownGrid.AlternatingRowsDefaultCellStyle.BackColor = Color.FromArgb(28, 35, 47);
+        shutdownGrid.RowTemplate.Height = 44;
+        shutdownGrid.CellBorderStyle = DataGridViewCellBorderStyle.SingleHorizontal;
+        shutdownGrid.GridColor = Theme.Border;
+        shutdownGrid.Columns.Add(new DataGridViewCheckBoxColumn { Name = "Enabled", HeaderText = "Вкл.", FillWeight = 5, MinimumWidth = 48 });
+        foreach (var col in new[] { ("Number", "№", 4f), ("Name", "Программа", 24f), ("Path", "Путь / процесс", 48f), ("Status", "Состояние", 19f) })
+            shutdownGrid.Columns.Add(new DataGridViewTextBoxColumn { Name = col.Item1, HeaderText = col.Item2, FillWeight = col.Item3, ReadOnly = true, SortMode = DataGridViewColumnSortMode.NotSortable });
+        shutdownGrid.CurrentCellDirtyStateChanged += (_, _) => { if (shutdownGrid.IsCurrentCellDirty) shutdownGrid.CommitEdit(DataGridViewDataErrorContexts.Commit); };
+        shutdownGrid.CellValueChanged += (_, e) =>
+        {
+            if (updating || shutdownRunning is not null || e.RowIndex < 0 || e.ColumnIndex != 0) return;
+            profile.Shutdown.Items[e.RowIndex].Enabled = shutdownGrid.Rows[e.RowIndex].Cells[0].Value is true;
+            MarkDirty();
+            var idx = e.RowIndex;
+            BeginInvoke(() => RefreshShutdownRows(idx));
+        };
+    }
+
+    private void RefreshShutdownRows(int selected = -1)
+    {
+        if (selected < 0) selected = shutdownGrid.CurrentRow?.Index ?? -1;
+        updating = true;
+        shutdownGrid.Rows.Clear();
+        for (var i = 0; i < profile.Shutdown.Items.Count; i++)
+        {
+            var item = profile.Shutdown.Items[i];
+            var st = shutdownStatuses.TryGetValue(i, out var s) ? s.Text : item.Enabled ? "Ожидает" : "Пропустить";
+            var row = shutdownGrid.Rows[shutdownGrid.Rows.Add(item.Enabled, i + 1, item.Name, item.FilePath, st)];
+            if (!item.Enabled) row.DefaultCellStyle.ForeColor = Theme.Muted;
+            if (shutdownStatuses.TryGetValue(i, out s)) row.Cells["Status"].Style.ForeColor = s.Color;
+        }
+        if (shutdownGrid.Rows.Count > 0)
+        {
+            var idx = Math.Clamp(selected, 0, shutdownGrid.Rows.Count - 1);
+            shutdownGrid.CurrentCell = shutdownGrid.Rows[idx].Cells[2];
+            shutdownGrid.Rows[idx].Selected = true;
+        }
+        shutdownEmpty.Visible = profile.Shutdown.Items.Count == 0;
+        updating = false;
+    }
+
+    private void CopyFromLaunchQueue()
+    {
+        var added = 0;
+        foreach (var item in profile.Items)
+        {
+            if (profile.Shutdown.Items.Any(s => string.Equals(s.FilePath, item.FilePath, StringComparison.OrdinalIgnoreCase)))
+                continue;
+            profile.Shutdown.Items.Add(new ShutdownItem { Name = item.Name, FilePath = item.FilePath, Enabled = true });
+            added++;
+        }
+        if (added > 0) { MarkDirty(); RefreshShutdownRows(profile.Shutdown.Items.Count - 1); }
+        else AppendLog("Все программы из очереди запуска уже есть в списке завершения.", Theme.Muted);
+    }
+
+    private void AddShutdownExe()
+    {
+        using var dialog = new OpenFileDialog
+        {
+            Title = "Выберите программу для закрытия",
+            Filter = "Программы и ярлыки|*.exe;*.lnk|Все файлы|*.*",
+            DereferenceLinks = false, CheckFileExists = true
+        };
+        if (dialog.ShowDialog(this) != DialogResult.OK) return;
+        profile.Shutdown.Items.Add(new ShutdownItem
+        {
+            Name = Path.GetFileNameWithoutExtension(dialog.FileName),
+            FilePath = dialog.FileName,
+            Enabled = true
+        });
+        MarkDirty();
+        RefreshShutdownRows(profile.Shutdown.Items.Count - 1);
+    }
+
+    private void MoveShutdownItem(int direction)
+    {
+        var idx = shutdownGrid.CurrentRow?.Index ?? -1;
+        var target = idx + direction;
+        if (idx < 0 || target < 0 || target >= profile.Shutdown.Items.Count) return;
+        (profile.Shutdown.Items[idx], profile.Shutdown.Items[target]) = (profile.Shutdown.Items[target], profile.Shutdown.Items[idx]);
+        shutdownStatuses.Clear(); MarkDirty(); RefreshShutdownRows(target);
+    }
+
+    private void DeleteShutdownItem()
+    {
+        var idx = shutdownGrid.CurrentRow?.Index ?? -1;
+        if (idx < 0) return;
+        profile.Shutdown.Items.RemoveAt(idx);
+        shutdownStatuses.Clear(); MarkDirty(); RefreshShutdownRows(idx);
+    }
+
+    private async Task StartShutdownTimerAsync(bool immediate)
+    {
+        if (shutdownRunning is not null) return;
+        if (immediate && profile.Shutdown.ShutdownComputer)
+        {
+            var ok = MessageBox.Show(this,
+                "Закрыть программы из списка и ВЫКЛЮЧИТЬ компьютер (отсрочка 30 с)?",
+                "Подтверждение выключения", MessageBoxButtons.YesNo, MessageBoxIcon.Warning);
+            if (ok != DialogResult.Yes) return;
+        }
+        shutdownRunning = new CancellationTokenSource();
+        startTimerButton.Enabled = false;
+        runShutdownNowButton.Enabled = false;
+        stopTimerButton.Enabled = true;
+        shutdownStatuses.Clear();
+        RefreshShutdownRows();
+        try
+        {
+            var proceed = true;
+            if (!immediate)
+            {
+                proceed = await ShutdownRunner.RunTimerAsync(
+                    profile.Shutdown,
+                    rem => { timerLabel.Text = $"Осталось: {rem:hh\\:mm\\:ss}"; timerLabel.ForeColor = Theme.Accent; },
+                    (msg, warn) => AppendLog(msg, warn ? Theme.Warning : Theme.Accent),
+                    shutdownRunning.Token);
+            }
+            if (proceed)
+            {
+                timerLabel.Text = "Выполняется закрытие…";
+                timerLabel.ForeColor = Theme.Warning;
+                await ShutdownRunner.ExecuteShutdownAsync(
+                    profile.Shutdown,
+                    (idx, st, msg, warn) =>
+                    {
+                        var color = warn ? Theme.Warning : Theme.Accent;
+                        shutdownStatuses[idx] = (st, color);
+                        if (idx < shutdownGrid.Rows.Count)
+                        {
+                            shutdownGrid.Rows[idx].Cells["Status"].Value = st;
+                            shutdownGrid.Rows[idx].Cells["Status"].Style.ForeColor = color;
+                        }
+                        AppendLog(msg, color);
+                    },
+                    (msg, warn) => AppendLog(msg, warn ? Theme.Warning : Theme.Accent),
+                    shutdownRunning.Token);
+                timerLabel.Text = profile.Shutdown.ShutdownComputer ? "Выключение ПК через 30 с" : "Завершение выполнено";
+                SaveLog();
+            }
+            else
+            {
+                timerLabel.Text = "Таймер отменён";
+                timerLabel.ForeColor = Theme.Muted;
+            }
+        }
+        catch (OperationCanceledException)
+        {
+            timerLabel.Text = "Остановлено";
+            timerLabel.ForeColor = Theme.Muted;
+            AppendLog("Завершение по таймеру отменено.", Theme.Warning);
+        }
+        catch (Exception ex)
+        {
+            timerLabel.Text = "Ошибка";
+            timerLabel.ForeColor = Theme.Error;
+            AppendLog($"Ошибка завершения: {ex.Message}", Theme.Error);
+        }
+        finally
+        {
+            shutdownRunning.Dispose();
+            shutdownRunning = null;
+            startTimerButton.Enabled = true;
+            runShutdownNowButton.Enabled = true;
+            stopTimerButton.Enabled = false;
+        }
     }
 
     private Button EditButton(string text, EventHandler action, int width)
@@ -236,9 +559,19 @@ internal sealed class MainForm : Form
         defaultDelay.Value = profile.DefaultDelaySeconds;
         windowWait.Value = profile.WindowWaitSeconds;
         continueOnError.Checked = profile.ContinueOnError;
+        profile.Shutdown ??= new();
+        shutdownEnabled.Checked = profile.Shutdown.Enabled;
+        workMinutes.Value = Math.Clamp(profile.Shutdown.WorkDurationMinutes, 1, 1440);
+        closeInOrder.Checked = profile.Shutdown.CloseInOrder;
+        shutdownDelay.Value = Math.Clamp(profile.Shutdown.DelayBetweenSeconds, 0, 300);
+        shutdownDelay.Enabled = profile.Shutdown.CloseInOrder;
+        forceClose.Checked = profile.Shutdown.ForceClose;
+        shutdownComputer.Checked = profile.Shutdown.ShutdownComputer;
         updating = false;
         statuses.Clear();
+        shutdownStatuses.Clear();
         RefreshRows();
+        RefreshShutdownRows();
         UpdateTitle();
     }
 
@@ -462,7 +795,12 @@ internal sealed class MainForm : Form
                     row.Cells["Status"].Value = "Остановлено";
             SaveLog();
         }
-        if (closeAfter && result is { Cancelled: false, Failed: 0, Warnings: 0 }) Close();
+        if (result is { Cancelled: false } && profile.Shutdown.Enabled)
+        {
+            SwitchTab(true);
+            _ = StartShutdownTimerAsync(false);
+        }
+        else if (closeAfter && result is { Cancelled: false, Failed: 0, Warnings: 0 }) Close();
     }
     private void SetRunning(bool value)
     {
@@ -496,6 +834,13 @@ internal sealed class MainForm : Form
         {
             if (MessageBox.Show(this, "Остановить очередь? Дальнейшие запуски и закрытия отменятся. Уже отправленное закрытие отменить нельзя.", "Очередь выполняется", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
                 running.Cancel();
+            e.Cancel = true;
+            return;
+        }
+        if (shutdownRunning is not null)
+        {
+            if (MessageBox.Show(this, "Остановить таймер завершения?", "Таймер активен", MessageBoxButtons.YesNo, MessageBoxIcon.Question) == DialogResult.Yes)
+                shutdownRunning.Cancel();
             e.Cancel = true;
             return;
         }
